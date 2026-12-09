@@ -478,7 +478,7 @@
   <div class="section-label">How It Works</div>
   <h2>Verified Authority Token (VAT) propagation</h2>
   <p>
-    When a biometrically-verified human authorises an operation, the system generates a VAT &mdash; a JWT-compatible Ed25519-signed token encoding verified identity, trust score, authorised scope, delegation depth, and validity period. The token propagates through the agent chain with strict narrowing rules.
+    In this example a policy requires biometric verification. When the verified human authorises an operation, the system generates a VAT &mdash; a JWT-compatible Ed25519-signed token encoding verified identity, trust score, authorised scope, delegation depth, and validity period. The token propagates through the agent chain with strict narrowing rules.
   </p>
   <div class="chain">
     <div class="chain-node human">
@@ -550,7 +550,7 @@
     <div class="cap-card">
       <div class="cap-card-icon">&#128274;</div>
       <h3>Biometric Agent Authorisation</h3>
-      <p>Five graduated trust levels from Observe to Delegate. Every agent action gated by biometric verification of the authorising human. Continuous trust scoring replaces binary authentication.</p>
+      <p>The policy for an action sets the required identity evidence. A sensitive approval can require fresh biometric verification. An intake or low-risk preview can use a lower assurance level.</p>
       <span class="claims-tag">Claims 1&ndash;112</span>
     </div>
     <div class="cap-card">
@@ -568,7 +568,7 @@
     <div class="cap-card">
       <div class="cap-card-icon">&#127760;</div>
       <h3>Global Data Sovereignty</h3>
-      <p>Automated cross-border compliance detection across GDPR, LGPD, PIPL, CCPA, and 10+ frameworks. Regulatory divergence identification, data residency enforcement, and change propagation.</p>
+      <p>The design records jurisdiction and permitted execution location. A deployment must verify its own data handling and applicable obligations.</p>
       <span class="claims-tag">Claims 197&ndash;207</span>
     </div>
     <div class="cap-card">
@@ -612,7 +612,7 @@
     <div class="layer">
       <div class="layer-label">Layer 1: Identity</div>
       <div class="layer-content">
-        Multi-modal biometric verification combining facial geometry, voice pattern, behavioural biometrics, and device-contextual signals. Single-gesture authentication completes in under 5 seconds. Continuous trust scoring replaces binary authentication.
+        The authority record identifies the assurance level and verification method. For a higher-risk operation, policy can require an additional check of human presence.
       </div>
     </div>
     <div class="layer">

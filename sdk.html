@@ -137,7 +137,7 @@ await post(&#x27;/v1/vat/aar/&#x27; + approval.aar_id + &#x27;/complete&#x27;, {
 const feedback = await post('/v1/vat/aar/' + approval.aar_id + '/feedback', {
   rating: reviewedRating, reviewer_ref: reviewerReference
 });
-if (feedback.aar_id !== approval.aar_id || feedback.rating !== reviewedRating) {
+if (feedback.aar_id !== approval.aar_id || feedback.rating !== reviewedRating || !feedback.feedback_at) {
   throw new Error('Review unconfirmed');
 }</code></pre>
 </div>
