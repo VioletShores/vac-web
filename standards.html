@@ -52,7 +52,7 @@ body{background:var(--bg);color:var(--white);font-family:var(--sans);min-height:
 </style>
 </head>
 <body>
-<div id="vacBackBar" style="display:none;height:32px;background:#0D0F17;border-bottom:1px solid #1E2230;padding:0 16px;font-family:monospace;font-size:11px;"><a href="/app" style="color:#6B7280;text-decoration:none;line-height:32px;">← Back to VAC Protocol</a></div>
+<div id="vacBackBar" style="display:none;height:32px;background:#0D0F17;border-bottom:1px solid #1E2230;padding:0 16px;font-family:monospace;font-size:11px;"><a href="/" style="color:#6B7280;text-decoration:none;line-height:32px;">← Back to VAC Protocol</a></div>
 <script>if(window.parent===window)document.getElementById("vacBackBar").style.display="block";</script>
 
 <nav class="nav">
@@ -64,7 +64,7 @@ body{background:var(--bg);color:var(--white);font-family:var(--sans);min-height:
 <div class="page">
 <div class="hero">
 <div class="hero-title">Standards & Certification</div>
-<div class="hero-sub">VAC Protocol is built on certified components and designed to align with global identity, security, and AI agent standards. We author at the IETF and align with the rest. Here's our contribution record, alignment map and certification roadmap.</div>
+<div class="hero-sub">Two individual Internet-Drafts describe Violet Shores’ proposed mechanisms. The Datatracker links show their current status. The framework comparisons and certification plans below are separate from adoption or independent certification of a VAC deployment.</div>
 </div>
 
 <div class="stat-row">
@@ -84,7 +84,7 @@ body{background:var(--bg);color:var(--white);font-family:var(--sans);min-height:
 <div class="std-name">draft-zagarella-verified-human-root</div>
 <div class="std-org">IETF Internet-Draft &middot; Verified Human Root for Agent Delegation Chains</div>
 <div class="std-desc">Authored by Violet Shores. Specifies how an agent delegation chain anchors to a verified natural person &mdash; the identity-assurance root that workload- and token-level standards can reference by composition. Active in the IETF agent-protocol charter discussion, where the trust requirement (positional independence, durability, issuance independence, attribution at time of action) is under consideration. <a href="https://datatracker.ietf.org/doc/draft-zagarella-verified-human-root/" style="color:var(--teal)">Read on the IETF Datatracker</a>.</div>
-<div class="std-relevance">VAC relevance: the protocol's identity root, specified for the standards track</div>
+<div class="std-relevance">VAC relevance: the protocol's identity root, proposed for discussion</div>
 </div>
 </div>
 
@@ -108,7 +108,7 @@ body{background:var(--bg);color:var(--white);font-family:var(--sans);min-height:
 <div>
 <div class="std-name">ISO/IEC 30107-1 &amp; -3</div>
 <div class="std-org">Biometric Presentation Attack Detection</div>
-<div class="std-desc">Standard for detecting spoofing attacks against biometric systems — photos, masks, deepfakes, video replay. <strong style="color:var(--teal)">Certified component, in production today:</strong> VAC integrates Didit passive liveness, an independently certified PAD detector — iBeta Level&nbsp;1 PAD under ISO/IEC&nbsp;30107-3, with a 0% attack-success rate across 360 attempts (0% IAPAR), tested by iBeta Quality Assurance, a NIST/NVLAP-accredited lab (NVLAP code 200962), compliance letter dated 4&nbsp;Feb&nbsp;2026. Level&nbsp;1 covers <em>presentation</em> attacks — print, screen, and replay.<br><br>On top of that, VAC's own 7-modality engine (face liveness, deepfake detection, speech match, lip-sync, challenge response, finger gesture, duress) adds cross-modal binding — face, voice, and gesture bound in a single act — as defence-in-depth, including against injection attacks that single-detector presentation-attack testing does not cover. VAC's own ISO&nbsp;30107 certification is planned for Q4&nbsp;2026 (see timeline below).</div>
+<div class="std-desc">Standard for detecting spoofing attacks against biometric systems — photos, masks, deepfakes, video replay. <strong style="color:var(--teal)">Component-level evidence:</strong> VAC integrates Didit passive liveness, an independently certified PAD detector — iBeta Level&nbsp;1 PAD under ISO/IEC&nbsp;30107-3, with a 0% attack-success rate across 360 attempts (0% IAPAR), tested by iBeta Quality Assurance, a NIST/NVLAP-accredited lab (NVLAP code 200962), compliance letter dated 4&nbsp;Feb&nbsp;2026. Level&nbsp;1 covers <em>presentation</em> attacks — print, screen, and replay.<br><br>On top of that, VAC's own 7-modality engine (face liveness, deepfake detection, speech match, lip-sync, challenge response, finger gesture, duress) adds cross-modal binding — face, voice, and gesture bound in a single act — as defence-in-depth, including against injection attacks that single-detector presentation-attack testing does not cover. VAC's own ISO&nbsp;30107 certification is planned for Q4&nbsp;2026 (see timeline below).</div>
 <div class="std-relevance">VAC relevance: Claims 1-15, 16-55 · Verification Engine</div>
 </div>
 </div>

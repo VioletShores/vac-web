@@ -392,7 +392,8 @@
     .layer { grid-template-columns: 1fr; }
     .layer-label { border-bottom: 1px solid var(--border); }
     .hero-stat-row { gap: 2rem; }
-    .nav-links { display: none; }
+    .nav-links { display: flex; gap: 16px; overflow-x: auto; max-width:100%; }
+    .nav-inner{height:auto;flex-direction:column;align-items:flex-start;padding-block:6px!important}.nav-links a{white-space:nowrap;display:inline-flex;align-items:center;min-height:44px}.hero{padding-top:8rem}
     .btn-outline { margin-left: 0; margin-top: 0.75rem; }
   }
   .visitor-actions { display:flex; flex-wrap:wrap; gap:12px; margin-top:2rem; }
@@ -447,6 +448,7 @@
   <p class="hero-sub">Violet Shores develops VAC so a verifier can trace an action to the person who delegated it and check the limits of that authority. In Athena, an L0 packet describes the work, its evidence and its review. VAC can supply the identity and delegation evidence for that packet.</p>
   <div class="visitor-actions">
     <a class="btn-primary" href="/demos">Explore the example workflows</a>
+    <a class="btn-outline" href="/demo">Try the control loop</a>
     <a class="btn-outline" href="#architecture">Read the protocol architecture</a>
     <a class="btn-outline" href="https://athenapilot.ai/">Visit Athena</a>
   </div>
@@ -457,20 +459,16 @@
   <div class="section-label">The Problem</div>
   <h2>Agent security without human attribution is incomplete</h2>
   <p>
-    Current approaches to AI agent security focus on securing the agent &mdash; its credentials, permissions, and deployment environment. They answer <em>&ldquo;Is this agent authorised?&rdquo;</em> but not the more fundamental question: <em>&ldquo;Is the human who authorised this agent actually present and verified right now?&rdquo;</em>
+    An agent presents a credential when it requests an action. A person reviewing the result also needs to know who granted that authority, which resources it covered and when it expired.
   </p>
   <div class="problem-grid">
     <div class="problem-card current">
-      <h3>Current State</h3>
-      <p>Agent operates under credentials. Credentials prove possession, not identity. Shared credentials, stolen tokens, and abandoned sessions all grant the same access as the legitimate user.</p>
-      <p>In multi-agent chains, the link to the authorising human is lost within 1&ndash;2 levels of delegation. By the third agent, there is no mechanism to verify human authority.</p>
-      <p>The &ldquo;someone used my login&rdquo; defence is irrefutable.</p>
+      <h3>The question at review</h3>
+      <p>A supplier updates a document after a reviewer accepted it. Can the team identify which version the reviewer saw and who may authorise a fresh review?</p>
     </div>
     <div class="problem-card vac">
-      <h3>With VAC Protocol</h3>
-      <p>Human performs multi-modal biometric verification. A Verified Authority Token (VAT) carries that verification through the entire agent chain &mdash; coordinator to specialist to sub-agent.</p>
-      <p>At every action point, any system can verify the chain traces back to a biometrically-verified human. Trust can only narrow, never expand. Authority can be revoked instantly.</p>
-      <p>Non-repudiation is cryptographic. You cannot deny your own biometrics.</p>
+      <h3>What VAC contributes</h3>
+      <p>A verifier checks the signed delegation, its scope, expiry and the identity evidence required by the applicable policy. The receiving application checks the intended action. Athena can attach this authority evidence to an L0 work record.</p>
     </div>
   </div>
 </section>
@@ -528,15 +526,15 @@
     </div>
     <div class="prop">
       <div class="prop-name">Re-verification</div>
-      <p>Sensitive actions trigger biometric re-verification of the root human before proceeding.</p>
+      <p>Policy can require a fresh identity check for a sensitive action.</p>
     </div>
     <div class="prop">
-      <div class="prop-name">Instant revocation</div>
-      <p>Root human ends session or trust drops &mdash; all derived VATs in all chains immediately invalidated.</p>
+      <div class="prop-name">Revocation check</div>
+      <p>A receiving system checks revocation and expiry before it relies on a delegated grant.</p>
     </div>
     <div class="prop">
       <div class="prop-name">Provenance trail</div>
-      <p>Every action linked to its VAT, delegation chain, jurisdiction, and verified human. Tamper-evident and legally admissible.</p>
+      <p>A recorded action can reference the token and delegation chain used at the time. A reviewer can examine the recorded scope and source of authority.</p>
     </div>
   </div>
 </section>
@@ -546,7 +544,7 @@
   <div class="section-label">Extended Capabilities</div>
   <h2>From digital agents to physical systems, communities, and coalitions</h2>
   <p>
-    The VAC Protocol extends beyond digital agent chains into regulated industries, physical systems, collective governance, and multinational operations. 1,068 patent claims across 17 filings — VAC Protocol (445 claims) and sibling Violet Shores filings (583 claims).
+    These design areas describe the scope of the research and provisional filings. The example workflows show which parts a visitor can exercise.
   </p>
   <div class="cap-grid">
     <div class="cap-card">
@@ -626,13 +624,13 @@
     <div class="layer">
       <div class="layer-label">Layer 3: Provenance</div>
       <div class="layer-content">
-        Regulatory compliance provenance chains recording jurisdictional context, infrastructure context, and verification level at every delegation point. Global data sovereignty intelligence with automated cross-border compliance. Tamper-evident, monotonically growing audit trails.
+        Regulatory compliance provenance chains recording jurisdictional context, infrastructure context, and verification level at every delegation point. Jurisdictional constraints can be recorded for independent review. Tamper-evident, monotonically growing audit trails.
       </div>
     </div>
     <div class="layer">
       <div class="layer-label">Layer 4: Governance</div>
       <div class="layer-content">
-        Collective governance for community-level agent authorisation. Physical system authority for drones, robots, and autonomous vehicles. Multi-national coalition governance with national caveats and rules of engagement. Continuous validity monitoring and intelligent orchestration.
+        A policy may require several delegated reviewers, a particular location or a fresh decision after a source changes. A receiving service has to enforce those conditions.
       </div>
     </div>
   </div>
@@ -643,7 +641,7 @@
   <div class="section-label">Standards Alignment</div>
   <h2>Extending existing frameworks</h2>
   <p>
-    The VAC Protocol is not a replacement for existing security controls. It is the missing layer that completes them by adding biometric human attribution.
+    The following design comparisons describe where VAC could contribute evidence. An organisation assesses its own implementation against the applicable framework. <a href="/standards">Read the two Internet-Drafts and standards notes.</a>
   </p>
   <table class="alignment-table">
     <thead>
@@ -663,7 +661,7 @@
       <tr>
         <td>NIST AI RMF</td>
         <td>Accountability and traceability for AI systems</td>
-        <td>Cryptographic mechanism: every agent action traceable to a verified human</td>
+        <td>Signed authority references for recorded agent actions</td>
       </tr>
       <tr>
         <td>NIST AI 600-1</td>
@@ -673,7 +671,7 @@
       <tr>
         <td>OWASP Agentic Top 10</td>
         <td>Identity abuse; cascading failures</td>
-        <td>Biometric binding prevents identity abuse; trust narrowing limits cascading failure</td>
+        <td>An identity binding and narrowed scope give reviewers evidence about delegated access</td>
       </tr>
       <tr>
         <td>EU AI Act</td>
@@ -683,7 +681,7 @@
       <tr>
         <td>ISO/IEC 27001</td>
         <td>Information security management</td>
-        <td>Legally admissible audit trails with biometric non-repudiation</td>
+        <td>Evidence of the authority and scope recorded for a sampled action</td>
       </tr>
       <tr>
         <td>FIDO2 / WebAuthn</td>
@@ -771,12 +769,12 @@
   <div class="section-label">Get Involved</div>
   <h2>Standards engagement &amp; collaboration</h2>
   <p>
-    The VAC Protocol is being developed as an open standard for biometric human-to-agent attribution. We welcome engagement from standards bodies, AI agent platform developers, enterprise security teams, and regulatory agencies.
+    Violet Shores has submitted two individual Internet-Drafts covering the human root of delegation and its autonomy bound. We welcome engagement from standards bodies, AI agent platform developers, enterprise security teams, and regulatory agencies.
   </p>
   <div class="contact-box">
     <h3>NIST AI Agent Standards Initiative</h3>
     <p>
-      Violet Shores is an active participant in the NIST AI Agent Standards Initiative, contributing across multiple workstreams on agent identity, security, and human attribution.
+      Public initiatives relevant to this work include the following NIST workstreams on agent identity and security.
     </p>
     <ul class="contact-list">
       <li>CAISI &mdash; AI Agent Security RFI (NIST-2025-0035)</li>
@@ -788,7 +786,7 @@
   <div class="contact-box" style="margin-top: 1.5rem;">
     <h3>Regulatory alignment — EU AI Act</h3>
     <p>
-      VAC is designed to support the Act's human-oversight and record-keeping obligations — Article 14 oversight made evidentiary, Article 12 logs made independently verifiable — with high-risk obligations now applying from 2 December 2027 under the Digital Omnibus. A plain-language map of where each provision meets the protocol:
+      VAC is designed to support the Act's human-oversight and record-keeping obligations. A plain-language map of where each provision meets the protocol:
     </p>
     <p style="margin-top: 0.6rem;"><a href="/eu-ai-act.html">EU AI Act alignment map &#x2192;</a></p>
   </div>
