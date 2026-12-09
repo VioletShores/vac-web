@@ -2,13 +2,14 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
+<meta name="theme-color" content="#0D1117">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>VAC Protocol — Verified Authority Chain</title>
 <link rel="icon" type="image/x-icon" href="/favicon.ico">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
-<meta name="description" content="VAC is OAuth for AI agents. Delegate authority to AI agents without losing accountability. Every action traces back to a verified human. 1,068 patent claims across 17 filings.">
+<meta name="description" content="Verified Authority Chain is Violet Shores’ protocol for identifying who authorised an action, the scope of their delegation and what a verifier can check.">
 <meta property="og:title" content="VAC Protocol — Cryptographic Human-to-Agent Attribution">
-<meta property="og:description" content="VAC is OAuth for AI agents. Every agent action traces through a cryptographic chain back to a verified human. 1,068 patent claims. Scoped authority. Cascade revocation.">
+<meta property="og:description" content="Verified Authority Chain is Violet Shores’ protocol for identifying who authorised an action, the scope of their delegation and what a verifier can check.">
 <meta property="og:type" content="website">
 <meta property="og:url" content="https://vacprotocol.org">
 <meta property="og:image" content="https://vacprotocol.org/og-image.png">
@@ -16,21 +17,21 @@
 <meta property="og:image:height" content="630">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="VAC Protocol — Cryptographic Human-to-Agent Attribution">
-<meta name="twitter:description" content="VAC is OAuth for AI agents. Delegate authority without losing accountability. 1,068 patent claims.">
+<meta name="twitter:description" content="Verified Authority Chain is Violet Shores’ protocol for identifying who authorised an action, the scope of their delegation and what a verifier can check.">
 <meta name="twitter:image" content="https://vacprotocol.org/og-image.png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=DM+Serif+Display&family=IBM+Plex+Sans:wght@300;400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
 <style>
   :root {
-    --ink: #0a0f1a;
-    --paper: #f8f7f4;
-    --accent: #1a3a5c;
-    --accent-light: #2e6e9e;
-    --muted: #6b7280;
-    --border: #d4d0c8;
-    --surface: #efeee9;
-    --highlight: #e8f0f8;
+    --ink: #f0f6fc;
+    --paper: #0d1117;
+    --accent: #67e8d5;
+    --accent-light: #93eadc;
+    --muted: #a6b3c4;
+    --border: #344253;
+    --surface: #161f2b;
+    --highlight: #102b29;
     --serif: 'DM Serif Display', Georgia, serif;
     --sans: 'IBM Plex Sans', -apple-system, sans-serif;
     --mono: 'IBM Plex Mono', 'Courier New', monospace;
@@ -52,7 +53,7 @@
   /* === NAV === */
   nav {
     position: fixed; top: 0; left: 0; right: 0; z-index: 100;
-    background: rgba(248, 247, 244, 0.92);
+    background: rgba(13, 17, 23, 0.97);
     backdrop-filter: blur(12px);
     border-bottom: 1px solid var(--border);
     transition: box-shadow 0.3s;
@@ -132,7 +133,7 @@
     color: var(--ink); margin-bottom: 1.5rem; max-width: 700px;
   }
   section p {
-    max-width: 680px; color: #374151; margin-bottom: 1.25rem;
+    max-width: 680px; color: var(--ink); margin-bottom: 1.25rem;
   }
 
   /* === PROBLEM / SOLUTION === */
@@ -153,16 +154,16 @@
     letter-spacing: 1px; text-transform: uppercase;
     margin-bottom: 1rem;
   }
-  .problem-card.current h3 { color: #b45309; }
+  .problem-card.current h3 { color: #e7b46f; }
   .problem-card.vac h3 { color: var(--accent); }
-  .problem-card p { font-size: 15px; line-height: 1.7; color: #4b5563; margin-bottom: 0.75rem; }
+  .problem-card p { font-size: 15px; line-height: 1.7; color: #becad8; margin-bottom: 0.75rem; }
   .problem-card p:last-child { margin-bottom: 0; }
 
   /* === HOW IT WORKS === */
   .chain {
     display: flex; align-items: center; gap: 0; flex-wrap: wrap;
     margin: 2.5rem 0; padding: 2rem;
-    background: var(--ink); border-radius: 4px;
+    background: var(--surface); border-radius: 4px;
     overflow-x: auto;
   }
   .chain-node {
@@ -181,8 +182,8 @@
     font-family: var(--mono); font-size: 12px; font-weight: 500;
     color: #9ca3af; text-align: center; letter-spacing: 0.5px;
   }
-  .chain-sublabel { font-size: 10px; color: #6b7280; text-align: center; margin-top: 0.2rem; }
-  .chain-arrow { color: #4b5563; font-size: 18px; padding: 0 0.25rem; font-family: var(--mono); }
+  .chain-sublabel { font-size: 10px; color: var(--muted); text-align: center; margin-top: 0.2rem; }
+  .chain-arrow { color: #becad8; font-size: 18px; padding: 0 0.25rem; font-family: var(--mono); }
 
   /* === VAT PROPERTIES === */
   .properties {
@@ -197,7 +198,7 @@
     font-family: var(--mono); font-size: 13px; font-weight: 500;
     color: var(--accent); margin-bottom: 0.6rem; letter-spacing: 0.3px;
   }
-  .prop p { font-size: 14px; line-height: 1.65; color: #6b7280; margin-bottom: 0; }
+  .prop p { font-size: 14px; line-height: 1.65; color: var(--muted); margin-bottom: 0; }
 
   /* === LAYERS === */
   .layers {
@@ -218,7 +219,7 @@
   }
   .layer-content {
     padding: 1.25rem 1.5rem;
-    font-size: 15px; color: #4b5563; line-height: 1.6;
+    font-size: 15px; color: #becad8; line-height: 1.6;
   }
 
   /* === CAPABILITY CARDS === */
@@ -264,7 +265,7 @@
   .alignment-table td {
     padding: 0.75rem 1rem;
     border-bottom: 1px solid var(--border);
-    font-size: 14px; color: #4b5563; line-height: 1.5;
+    font-size: 14px; color: #becad8; line-height: 1.5;
   }
   .alignment-table tr:last-child td { border-bottom: none; }
 
@@ -290,11 +291,11 @@
   }
   .ip-row-detail {
     padding: 1rem 1.25rem;
-    font-size: 14px; color: #4b5563; line-height: 1.55;
+    font-size: 14px; color: #becad8; line-height: 1.55;
   }
   .ip-total {
     display: grid; grid-template-columns: 180px 1fr;
-    background: var(--ink); color: white;
+    background: var(--surface); color: white;
   }
   .ip-total .ip-row-filing {
     background: transparent; color: #93c5fd; font-size: 14px;
@@ -315,14 +316,14 @@
     color: var(--accent); margin-bottom: 0.5rem;
   }
   .ip-meta-card p {
-    font-size: 14px; color: #6b7280; line-height: 1.6; margin-bottom: 0.35rem;
+    font-size: 14px; color: var(--muted); line-height: 1.6; margin-bottom: 0.35rem;
   }
   .ip-meta-card p:last-child { margin-bottom: 0; }
 
   /* === BUTTONS === */
   .btn-primary {
     display: inline-block; padding: 0.75rem 1.5rem;
-    background: var(--accent); color: white; text-decoration: none;
+    background: var(--accent); color: var(--paper); text-decoration: none;
     font-family: var(--sans); font-size: 15px; font-weight: 500;
     border-radius: 4px; transition: background 0.2s;
   }
@@ -335,11 +336,11 @@
     border-radius: 4px; transition: all 0.2s;
     margin-left: 0.75rem;
   }
-  .btn-outline:hover { background: var(--accent); color: white; }
+  .btn-outline:hover { background: var(--accent); color: var(--paper); }
 
   /* === CONTACT === */
   .contact-box {
-    background: var(--ink); color: #e5e7eb;
+    background: var(--surface); color: #e5e7eb;
     padding: 3rem; border-radius: 4px; margin-top: 2rem;
   }
   .contact-box h3 {
@@ -374,8 +375,7 @@
     to { opacity: 1; transform: translateY(0); }
   }
   .reveal {
-    opacity: 0; transform: translateY(20px);
-    transition: opacity 0.5s, transform 0.5s;
+    opacity: 1;
   }
   .reveal.visible { opacity: 1; transform: translateY(0); }
 
@@ -395,6 +395,20 @@
     .nav-links { display: none; }
     .btn-outline { margin-left: 0; margin-top: 0.75rem; }
   }
+  .visitor-actions { display:flex; flex-wrap:wrap; gap:12px; margin-top:2rem; }
+  .visitor-actions a { display:flex; min-height:48px; align-items:center; margin:0; }
+  :focus-visible { outline:3px solid var(--accent-light); outline-offset:3px; }
+  section[id] { scroll-margin-top:72px; }
+  @media(max-width:768px) {
+    .visitor-actions { display:grid; }
+    .visitor-actions a { width:100%; }
+    footer { flex-direction:column; align-items:flex-start; gap:1rem; }
+    .nav-inner { padding:0 1.5rem; }
+  }
+  @media(prefers-reduced-motion:reduce) {
+    html { scroll-behavior:auto; }
+    .hero-eyebrow, .hero h1, .hero-sub { animation:none; opacity:1; }
+  }
 </style>
 <script>
   window.va = window.va || function () { (window.vaq = window.vaq || []).push(arguments); };
@@ -407,12 +421,7 @@
 <nav id="nav">
   <div class="nav-inner">
     <a href="#" class="nav-mark" style="display:flex;align-items:center;gap:8px;">
-      <svg width="22" height="22" viewBox="0 0 100 100" fill="none" xmlns="http://www.w3.org/2000/svg">
-        <polygon points="50,8 92,30 92,70 50,92 8,70 8,30" fill="none" stroke="#1a3a5c" stroke-width="4"/>
-        <polygon points="50,24 76,38 76,62 50,76 24,62 24,38" fill="#1a3a5c" fill-opacity="0.08" stroke="#1a3a5c" stroke-width="2"/>
-        <circle cx="50" cy="44" r="10" fill="none" stroke="#2e6e9e" stroke-width="2.5"/>
-        <path d="M35 68 Q50 56 65 68" fill="none" stroke="#2e6e9e" stroke-width="2.5" stroke-linecap="round"/>
-      </svg>
+      <img src="/branding/vac-logo-icon-dark.png" width="40" height="40" alt="">
       VAC <span>PROTOCOL</span>
     </a>
     <div class="nav-links">
@@ -431,38 +440,13 @@
 
 <!-- HERO -->
 <header class="hero">
-  <div style="background: var(--surface); color: var(--ink); padding: 14px 28px; border-radius: 6px; margin-bottom: 2rem; font-size: 14.5px; line-height: 1.65; text-align: center; max-width: 720px; margin-left: auto; margin-right: auto; border: 1px solid var(--border);">
-    <span style="color: var(--accent); font-weight: 600;">Contracts can be renegotiated. Cryptographic constraints cannot.</span><br>
-    VAC enforces human oversight, scope constraints, and purpose-bound authority <em>mathematically</em> &mdash; in the delegation chain, not in the contract.
-  </div>
   <div class="hero-eyebrow">Verified Authority Chain</div>
-  <h1>Securing the link between human intent and agent action</h1>
-  <p class="hero-sub">
-    <strong>VAC is OAuth for AI agents.</strong> Just as OAuth lets users delegate authority to apps without sharing passwords, VAC lets humans delegate authority to AI agents without losing accountability. Every agent action &mdash; through any depth of delegation, across organisational boundaries, into physical systems &mdash; traces through a cryptographic chain back to a <strong>verified human</strong>.
-  </p>
-  <div class="hero-divider"></div>
-  <div class="hero-stat-row">
-    <div class="hero-stat">
-      <div class="hero-stat-value">1,068 </div>
-      <div class="hero-stat-label">Patent claims filed</div>
-    </div>
-    <div class="hero-stat">
-      <div class="hero-stat-value">16</div>
-      <div class="hero-stat-label">IP filings</div>
-    </div>
-    <div class="hero-stat">
-      <div class="hero-stat-value">7</div>
-      <div class="hero-stat-label">Biometric modalities</div>
-    </div>
-    <div class="hero-stat">
-      <div class="hero-stat-value">&infin;</div>
-      <div class="hero-stat-label">Delegation depth</div>
-    </div>
-  </div>
-  <div style="display: flex; gap: 1rem; flex-wrap: wrap; margin-top: 2.5rem; opacity: 0; animation: fadeUp 0.6s 0.75s forwards;">
-    <a href="/auth" style="display: inline-flex; align-items: center; gap: 0.5rem; padding: 0.75rem 1.5rem; background: #6C5CE7; color: white; text-decoration: none; border-radius: 4px; font-size: 14px; font-weight: 600; letter-spacing: 0.3px;">🔐 Try Live Demo</a>
-    <a href="/demo" style="display: inline-flex; align-items: center; gap: 0.5rem; padding: 0.75rem 1.5rem; background: #2DD4BF; color: #0B0D14; text-decoration: none; border-radius: 4px; font-size: 14px; font-weight: 600; letter-spacing: 0.3px;">🎛 Control Loop</a>
-    <a href="/sdk" style="display: inline-flex; align-items: center; gap: 0.5rem; padding: 0.75rem 1.5rem; background: transparent; color: var(--accent); text-decoration: none; border-radius: 4px; font-size: 14px; font-weight: 500; border: 1px solid var(--accent); letter-spacing: 0.3px;">SDK Docs</a>
+  <h1>Who authorised this AI action?</h1>
+  <p class="hero-sub">Violet Shores develops VAC so a verifier can trace an action to the person who delegated it and check the limits of that authority. In Athena, an L0 packet describes the work, its evidence and its review. VAC can supply the identity and delegation evidence for that packet.</p>
+  <div class="visitor-actions">
+    <a class="btn-primary" href="/demos">Explore the example workflows</a>
+    <a class="btn-outline" href="#architecture">Read the protocol architecture</a>
+    <a class="btn-outline" href="https://athenapilot.ai/">Visit Athena</a>
   </div>
 </header>
 
@@ -711,7 +695,7 @@
 <!-- IP STATUS -->
 <section id="ip" class="reveal">
   <div class="section-label">Intellectual Property</div>
-  <h2>1,068 claims across sixteen filings</h2>
+  <h2>Violet Shores provisional filings</h2>
   <div class="ip-timeline">
     <div class="ip-row">
       <div class="ip-row-filing">Provisional Patent</div>
@@ -758,10 +742,7 @@
       <div class="ip-row-date">9 Jul 2026</div>
       <div class="ip-row-detail">AU 2026906147 &mdash; Claims 446&ndash;468. Action-class authorisation, agent economic identity, hand&#8209;face co&#8209;location, biometric&#8209;rooted quorum delegation, verified installer. VAC family closed at 468 claims / nine filings.</div>
     </div>
-    <div class="ip-row ip-total">
-      <div class="ip-row-filing">Total Portfolio</div>
-      <div class="ip-row-detail" style="grid-column: span 2;">Combined Violet Shores portfolio: 1,068 claims across 17 filings. VAC Protocol accounts for 445 claims across 8 filings: identity verification, agent delegation, trust propagation, regulatory provenance, data sovereignty, collective governance, physical systems, coalition operations. The remaining 583 claims across 8 filings belong to sibling products in the Violet Shores portfolio.</div>
-    </div>
+
   </div>
   <div class="ip-meta">
     <div class="ip-meta-card">
@@ -778,7 +759,7 @@
     </div>
   </div>
   <p style="margin-top: 2.5rem;">
-    <a href="/vac-whitepaper-v5.pdf" class="btn-primary">Download Whitepaper v5 (PDF) <span style="font-size:0.75em;opacity:0.7">— March 2026 · technical foundations unchanged</span></a>
+    <a href="/vac-whitepaper-v5.pdf" class="btn-primary">Download Whitepaper v5 (PDF) <span style="font-size:0.75em;opacity:0.7">· March 2026</span></a>
     <a href="/vac-testing-framework-v5.pdf" class="btn-outline">Testing Framework v5 (PDF)</a>
   </p>
 </section>
