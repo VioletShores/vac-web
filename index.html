@@ -400,6 +400,8 @@
   :focus-visible { outline:3px solid var(--accent-light); outline-offset:3px; }
   section[id] { scroll-margin-top:72px; }
   @media(max-width:768px) {
+    .alignment-table { table-layout:fixed; overflow-wrap:anywhere; }
+    .alignment-table td, .alignment-table th { padding:.6rem .35rem; }
     .visitor-actions { display:grid; }
     .visitor-actions a { width:100%; }
     footer { flex-direction:column; align-items:flex-start; gap:1rem; }
