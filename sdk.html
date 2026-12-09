@@ -48,12 +48,15 @@ body{background:var(--bg);color:var(--white);font-family:var(--sans);min-height:
 .footer{text-align:center;padding:24px;border-top:1px solid var(--border);font-size:11px;color:var(--muted);font-family:var(--mono)}
 .footer a{color:var(--teal);text-decoration:none}
 @media(max-width:768px){.cards{grid-template-columns:1fr}.hero-title{font-size:28px}}
+
+.code-block{overflow-x:auto;max-width:100%;white-space:pre-wrap;overflow-wrap:anywhere}.hero-sub a{color:var(--teal)}a:focus-visible,button:focus-visible{outline:3px solid var(--teal);outline-offset:3px}
+@media(max-width:600px){.nav{height:auto;min-height:48px;flex-wrap:wrap;padding:8px 12px;gap:4px 8px}.nav-links{flex-wrap:wrap;gap:8px}.nav-links a{display:inline-flex;min-height:44px;align-items:center}.section{min-width:0}.cards>*{min-width:0}.ep-path,.endpoint-path,.hero-sub{overflow-wrap:anywhere}}
 </style>
 </head>
 <body>
 
 <nav class="nav">
-<img src="/branding/vac-logo-icon-dark.png" onerror="this.style.display='none'">
+<img alt="" src="/branding/vac-logo-icon-dark.png" onerror="this.style.display='none'">
 <div class="nav-text"><span class="v">VAC</span> <span class="p">PROTOCOL</span></div>
 <div class="nav-badge">SDK</div>
 <div class="nav-links"><a href="/">Home</a><a href="/demo">Demo</a><a href="/developers">Developers</a><a href="/api">API</a></div>
@@ -61,12 +64,9 @@ body{background:var(--bg);color:var(--white);font-family:var(--sans);min-height:
 
 <div class="hero">
 <div class="hero-eyebrow">DEVELOPER API</div>
-<div class="hero-title">Add cryptographic human provenance to any application</div>
-<div class="hero-sub">OAuth lets users delegate authority to apps without sharing passwords. VAC lets humans delegate authority to AI agents without losing accountability. Every agent action traces through a cryptographic chain back to a verified human — the Verified Human Root. The chain is signed (Ed25519), the constraints are mathematical (scope can only narrow, never expand), and the audit trail is permanent.</div>
-</div>
-
-<div style="max-width:640px;margin:-16px auto 40px;padding:20px 24px;background:var(--surface);border:1px solid var(--border);border-radius:10px;font-size:14px;color:var(--gray);line-height:1.65;text-align:center">
-<span style="color:var(--teal);font-weight:600">The provenance_ref</span> is a single identifier that follows a workflow from root human through every agent and sub-agent. One query reconstructs everything — who authorised the chain, what each agent did, and what happened. Over time, these records form an execution graph: the infrastructure for agent reputation, anomaly detection, and trust-aware routing.
+<h1 class="hero-title">Build with delegated authority</h1>
+<div class="hero-sub">VAC describes who delegated an action, its permitted scope and its verification level. The JavaScript verifier is available in source as <code>@vacprotocol/verify</code> 0.0.1-preview.1 for design partners. This preview implements the verification client. Its sealing method is reserved. The verifier reads a stored authority reference. A presented-token signature check and evidence of human presence are separate checks. The examples below describe the HTTP API.</div>
+<p class="hero-sub"><a href="/developers#signup">Request preview access</a> · <a href="/demo">Try a local control loop</a> · <a href="/standards">Read the Internet-Drafts</a></p>
 </div>
 
 <div class="section">
@@ -74,7 +74,7 @@ body{background:var(--bg);color:var(--white);font-family:var(--sans);min-height:
 <div class="cards">
 <div class="card card-accent">
 <div class="card-title">Verification Engine</div>
-<div class="card-body">Multi-modal biometric verification. Pluggable — use our built-in engine or integrate iProov, Veriff, Sumsub, or your own provider. VAC handles the delegation chain regardless of who does the verification.</div>
+<div class="card-body">A policy can require an identity assertion at a particular verification level. Confirm the supported provider, configuration and assurance evidence for your deployment.</div>
 </div>
 <div class="card card-purple">
 <div class="card-title">VAT Engine</div>
@@ -109,38 +109,37 @@ body{background:var(--bg);color:var(--white);font-family:var(--sans);min-height:
 
 <div class="section">
 <div class="section-title">FULL CONTROL — AUTHORIZE → ACT → COMPLETE → FEEDBACK</div>
-<div style="font-size:14px;color:var(--gray);line-height:1.6;margin-bottom:16px">For production: check permission <em>before</em> acting, record the outcome <em>after</em>, and let the human rate the result. This is the complete trust loop.</div>
-<div class="code-block">
-<span class="c">// 1. Issue an authority token (L1 = API key level, instant)</span><br>
-<span class="k">const</span> <span class="v">root</span> = <span class="k">await</span> <span class="f">fetch</span>(<span class="s">'https://vac-system-production.up.railway.app/v1/vat/issue/l1'</span>, {<br>
-&nbsp;&nbsp;<span class="v">method</span>: <span class="s">'POST'</span>,<br>
-&nbsp;&nbsp;<span class="v">headers</span>: { <span class="s">'Content-Type'</span>: <span class="s">'application/json'</span> },<br>
-&nbsp;&nbsp;<span class="v">body</span>: JSON.<span class="f">stringify</span>({<br>
-&nbsp;&nbsp;&nbsp;&nbsp;<span class="v">agent_id</span>: <span class="s">'my-agent'</span>,<br>
-&nbsp;&nbsp;&nbsp;&nbsp;<span class="v">developer_email</span>: <span class="s">'you@company.com'</span>,<br>
-&nbsp;&nbsp;&nbsp;&nbsp;<span class="v">resources</span>: [<span class="s">'email:read'</span>, <span class="s">'calendar:read'</span>],<br>
-&nbsp;&nbsp;&nbsp;&nbsp;<span class="v">actions</span>: [<span class="s">'read'</span>, <span class="s">'summarise'</span>],<br>
-&nbsp;&nbsp;&nbsp;&nbsp;<span class="v">constraints</span>: { <span class="v">max_spend_usd</span>: <span class="f">10</span> }<br>
-&nbsp;&nbsp;})<br>
-});<br><br>
-<span class="c">// 2. Check permission BEFORE the agent acts</span><br>
-<span class="k">const</span> <span class="v">auth</span> = <span class="k">await</span> <span class="f">fetch</span>(<span class="s">'...​/v1/vat/authorize'</span>, {<br>
-&nbsp;&nbsp;<span class="v">method</span>: <span class="s">'POST'</span>,<br>
-&nbsp;&nbsp;<span class="v">body</span>: JSON.<span class="f">stringify</span>({ <span class="v">vat_jti</span>: root.<span class="v">jti</span>, <span class="v">action</span>: <span class="s">'read'</span>, <span class="v">resource</span>: <span class="s">'email:read'</span> })<br>
-}); <span class="c">// → { authorized: true, aar_id: "aar_...", trust_score: 0.4 }</span><br><br>
-<span class="c">// 3. Agent does the thing, then records the outcome</span><br>
-<span class="k">await</span> <span class="f">fetch</span>(<span class="s">`...​/v1/vat/aar/${auth.aar_id}/complete`</span>, {<br>
-&nbsp;&nbsp;<span class="v">method</span>: <span class="s">'POST'</span>, <span class="v">body</span>: JSON.<span class="f">stringify</span>({ <span class="v">result</span>: <span class="s">'success'</span>, <span class="v">result_hash</span>: <span class="s">'sha256:...'</span> })<br>
-});<br><br>
-<span class="c">// 4. Human reviews the result (closes the trust loop)</span><br>
-<span class="k">await</span> <span class="f">fetch</span>(<span class="s">`...​/v1/vat/aar/${auth.aar_id}/feedback`</span>, {<br>
-&nbsp;&nbsp;<span class="v">method</span>: <span class="s">'POST'</span>,<br>
-&nbsp;&nbsp;<span class="v">body</span>: JSON.<span class="f">stringify</span>({ <span class="v">rating</span>: <span class="s">'approved'</span>, <span class="v">note</span>: <span class="s">'Result was exactly right'</span> })<br>
-}); <span class="c">// → reputation improves → routing gets smarter</span><br><br>
-<span class="c">// 5. Query the reputation (what's this agent's track record?)</span><br>
-<span class="k">const</span> <span class="v">rep</span> = <span class="k">await</span> <span class="f">fetch</span>(<span class="s">`...​/v1/vat/reputation/my-agent`</span>);<br>
-<span class="c">// → { execution_score: 1.0, feedback_score: 1.0, combined_reputation: 1.0 }</span>
-</div>
+<div style="font-size:14px;color:var(--gray);line-height:1.6;margin-bottom:16px">Server-side HTTP example. Supply the service origin and credentials for your environment. Check the authority decision before acting and attach the returned action identifier to the completion and review.</div>
+<pre class="code-block"><code>async function post(path, body) {
+  const response = await fetch(new URL(path, vacOrigin), {
+    method: &#x27;POST&#x27;,
+    headers: { ...serverAuthHeaders, &#x27;Content-Type&#x27;: &#x27;application/json&#x27; },
+    body: JSON.stringify(body)
+  });
+  if (!response.ok) throw new Error(&#x27;VAC returned &#x27; + response.status);
+  return response.json();
+}
+
+const root = await post(&#x27;/v1/vat/issue/l1&#x27;, demoScope);
+if (!root.jti) throw new Error(&#x27;Missing token reference&#x27;);
+const approval = await post(&#x27;/v1/vat/authorize&#x27;, {
+  vat_jti: root.jti, action: &#x27;read&#x27;, resource: &#x27;calendar:events&#x27;
+});
+if (approval.authorized !== true || !approval.aar_id) {
+  throw new Error(&#x27;Action held for review&#x27;);
+}
+// Perform the scoped read, then record the observed result.
+await post(&#x27;/v1/vat/aar/&#x27; + approval.aar_id + &#x27;/complete&#x27;, {
+  result: observedResult
+});
+
+// After an authorised reviewer has evaluated this specific result:
+const feedback = await post('/v1/vat/aar/' + approval.aar_id + '/feedback', {
+  rating: reviewedRating, reviewer_ref: reviewerReference
+});
+if (feedback.aar_id !== approval.aar_id || feedback.rating !== reviewedRating || !feedback.feedback_at) {
+  throw new Error('Review unconfirmed');
+}</code></pre>
 </div>
 
 <div class="section">
@@ -163,7 +162,8 @@ body{background:var(--bg);color:var(--white);font-family:var(--sans);min-height:
 
 <div class="section">
 <div class="section-title">FRAMEWORK INTEGRATION</div>
-<div class="cards" style="grid-template-columns:1fr 1fr">
+<p class="hero-sub">These are example integration shapes for your own server-side middleware.</p>
+<div class="cards">
 <div class="card card-accent">
 <div class="card-title">Node.js / Express</div>
 <div class="code-block" style="margin:8px 0 0;font-size:12px;padding:14px">
@@ -187,17 +187,9 @@ app.<span class="f">post</span>(<span class="s">'/api/calendar'</span>,<br>
 </div>
 
 <div class="section">
-<div class="section-title">DROP-IN WIDGET</div>
-<div class="code-block">
-<span class="c">&lt;!-- Add to any page — biometric verification in 3 lines --&gt;</span><br>
-<span class="k">&lt;script</span> <span class="v">src</span>=<span class="s">"https://vacprotocol.org/vac-verify.js"</span><span class="k">&gt;&lt;/script&gt;</span><br>
-<span class="k">&lt;script&gt;</span><br>
-&nbsp;&nbsp;VACVerify.<span class="f">init</span>({ <span class="v">apiKey</span>: <span class="s">'vac_...'</span>, <span class="v">onVerified</span>: (<span class="v">r</span>) =&gt; <span class="f">console.log</span>(<span class="v">r</span>) });<br>
-&nbsp;&nbsp;VACVerify.<span class="f">open</span>(); <span class="c">// opens modal with camera + challenge</span><br>
-<span class="k">&lt;/script&gt;</span>
+<div class="section-title">Browser integration</div>
+<p class="hero-sub">Start from <a href="/auth">VAC Verify</a> to inspect the hosted ceremony. A visitor chooses whether to continue. Keep server credentials inside your backend and ask for the integration contract supported for your environment.</p>
 </div>
-</div>
-
 <div class="section">
 <div class="section-title">KEY API ENDPOINTS</div>
 <div style="background:var(--surface);border:1px solid var(--border);border-radius:10px;overflow:hidden">
@@ -212,21 +204,21 @@ app.<span class="f">post</span>(<span class="s">'/api/calendar'</span>,<br>
 <li><span class="method post">POST</span><span class="ep-path">/v1/vat/issue/l2</span><span class="ep-desc">Issue L2 token (OIDC/SSO level)</span></li>
 <li><span class="method post">POST</span><span class="ep-path">/v1/vat/auth/capture</span><span class="ep-desc">Issue L3 token (biometric)</span></li>
 <li><span class="method post">POST</span><span class="ep-path">/v1/vat/derive/ext</span><span class="ep-desc">Delegate with narrowing + context</span></li>
-<li><span class="method get">GET</span><span class="ep-path">/v1/vat/verify/{jti}</span><span class="ep-desc">Verify token + full chain</span></li>
+<li><span class="method get">GET</span><span class="ep-path">/v1/vat/verify/{jti}</span><span class="ep-desc">Read stored authority chain by reference</span></li>
 <li><span class="method get">GET</span><span class="ep-path">/v1/vat/aar/provenance/{ref}</span><span class="ep-desc">Query execution graph by workflow</span></li>
 <li><span class="method get">GET</span><span class="ep-path">/v1/vat/aar/token/{jti}</span><span class="ep-desc">Audit trail for a token</span></li>
 <li><span class="method delete">DEL</span><span class="ep-path">/v1/vat/{jti}</span><span class="ep-desc">Revoke (cascade optional)</span></li>
 <li><span class="method get">GET</span><span class="ep-path">/v1/vat/assurance-levels</span><span class="ep-desc">L1/L2/L3 reference</span></li>
 </ul>
 <div style="padding:12px 16px;border-top:1px solid var(--border);text-align:center">
-<a href="https://vac-system-production.up.railway.app/docs" style="font-family:var(--mono);font-size:11px;color:var(--teal);text-decoration:none">View full API documentation (68+ endpoints) →</a>
+<a href="https://vac-system-production.up.railway.app/docs" style="font-family:var(--mono);font-size:11px;color:var(--teal);text-decoration:none">View the API reference →</a>
 </div>
 </div>
 </div>
 
 <div class="section">
 <div class="section-title">PLUGGABLE VERIFICATION</div>
-<div class="hero-sub" style="text-align:left;max-width:100%;margin-bottom:16px">VAC Protocol is the authority layer — not a verification provider. Use our built-in biometric engine for demos, or plug in your existing identity provider for production. The delegation chain and trust graph work regardless of who does the verification.</div>
+<div class="hero-sub" style="text-align:left;max-width:100%;margin-bottom:16px">VAC can carry identity evidence supplied by a verification provider. The names below are examples for integration review. Ask for evidence of the specific connector and configuration you plan to use.</div>
 <div class="integrations">
 <div class="int-badge">iProov</div>
 <div class="int-badge">Veriff</div>
@@ -239,7 +231,7 @@ app.<span class="f">post</span>(<span class="s">'/api/calendar'</span>,<br>
 
 <div class="section">
 <div class="section-title">INTELLECTUAL PROPERTY</div>
-<div style="font-size:14px;color:var(--gray);line-height:1.6">1,068 patent claims filed across 17 filings covering biometric identity binding, adaptive verification modalities, delegation chains, multi-agent authority, trust graph networks, governance protocols, feedback acceleration, and bidirectional trust systems. The protocol is open for integration — the claims protect the architecture.</div>
+<div style="font-size:14px;color:var(--gray);line-height:1.6">Violet Shores Pty Ltd has filed provisional patent applications related to identity, delegation and governance. The <a href="/#ip">dated filing history</a> describes the individual applications.</div>
 </div>
 
 <div class="cta">
@@ -248,7 +240,7 @@ app.<span class="f">post</span>(<span class="s">'/api/calendar'</span>,<br>
 </div>
 
 <div class="footer">
-<a href="/">vacprotocol.org</a> · Violet Shores Pty Ltd · Patent Pending · 1,068 Claims across 17 Filings<br>
+<a href="/">vacprotocol.org</a> · Violet Shores Pty Ltd · Provisional patent applications<br>
 <span style="font-size:10px;opacity:0.5">PAGE BUILT 2026-08-08</span>
 </div>
 
