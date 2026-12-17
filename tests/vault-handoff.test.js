@@ -81,6 +81,126 @@ function load(search, { opener = 'present', authFetch, now, perf } = {}) {
 const FULL = { authenticated: true, session_token: 'sess.sig', session: { auth_level: 'full', email: 'Owner@Example.invalid', token: 'sess.sig' } };
 const flush = () => new Promise((r) => setImmediate(r));
 
+function documentReviewFixture(change = () => {}) {
+  const content = 'The first useful request is recorded.\n';
+  const sha = text => crypto.createHash('sha256').update(text).digest('hex');
+  const binding = {task_id: 81, packet_id: 42, packet_ref: 'PKT-DOCUMENT-FIXTURE',
+    principal: 'person-owner', tenant_id: 'tenant-one', plan_hash: 'a'.repeat(64),
+    execute_hash: 'b'.repeat(64), work_sha: 'c'.repeat(40), execute_provider: 'openai',
+    execute_vendor: 'OpenAI'};
+  const input = {version: 1, binding, file: 'docs/notes/first-use.md', content,
+    intent: 'Write docs/notes/first-use.md to contain exactly this single line: "The first useful request is recorded."',
+    blob_sha: 'd'.repeat(40), content_sha256: sha(content)};
+  const system = 'Independently review the exact supplied ordinary document result.';
+  const prompt = 'Review this exact fixture result:\n' + JSON.stringify(input);
+  const proposal = {version: 1, purpose: 'post-execute-document-review',
+    actor: {person_id: 'person-owner', email: 'owner@example.invalid', credential_id: 'fixture-credential'},
+    input, rail: {version: 1, task_id: binding.task_id, principal: binding.principal,
+      tenant_id: binding.tenant_id, plan_hash: binding.plan_hash, execute_hash: binding.execute_hash,
+      work_sha: binding.work_sha, approved_total_usd: '0.50',
+      expiry: new Date(Date.now() + 120000).toISOString(),
+      external_disclosure_requires_confirmation: true, provider_hard_cost_cap_enforced: false,
+      automatic_retries: false, synthesis_vendor_allowed: false},
+    policy: {configured: false}, reviewers: [{provider: 'anthropic', model: 'fixture-review-model'}],
+    reviewer_vendor: 'Anthropic', prompt_sha256: sha(prompt), system_sha256: sha(system),
+    selection: {fixture: true}, allocation_sha256: 'e'.repeat(64)};
+  const disclosure = {input, system, prompt, reviewers: proposal.reviewers,
+    approved_total_usd: proposal.rail.approved_total_usd, expiry: proposal.rail.expiry,
+    call_limit: 1, automatic_retries: false, synthesis_vendor_allowed: false,
+    provider_hard_cost_cap_enforced: false};
+  change(proposal, disclosure);
+  const sorted = value => Array.isArray(value) ? value.map(sorted) :
+    value && typeof value === 'object' ? Object.fromEntries(Object.keys(value).sort().map(k => [k, sorted(value[k])])) : value;
+  const raw = JSON.stringify(sorted(proposal));
+  const state = sha(raw);
+  return {state, preview: {purpose: 'post-execute-document-review', proposal,
+    proposal_json: raw, proposal_sha256: state, audience: 'athena:l0:critic-review',
+    nonce: state, permit_issued: false, disclosure}};
+}
+function offerDocumentReview(h, fixture, origin = VAULT, source = h.op) {
+  for (const fn of h.listeners.message || []) fn({origin, source,
+    data: {type: 'vac-document-review-preview', state: fixture.state, preview: fixture.preview}});
+}
+async function settleDocumentReview(h) {
+  for (let i = 0; i < 100; i++) {
+    if (h.byId.vacDocumentReviewConfirm || h.posted.some(p => p.m.type === 'vac-operation-refused')) return;
+    await new Promise(resolve => setTimeout(resolve, 1));
+  }
+}
+test('Document review shows exact source then requires a deliberate one-call consent', async () => {
+  const fixture = documentReviewFixture();
+  const h = load('?handoff=document-review&state=' + fixture.state);
+  offerDocumentReview(h, fixture);
+  assert.equal(h.byId.vacDocumentReviewConfirm, undefined, 'no preview before full verification');
+  h.window.VACVaultHandoff.onVerified(FULL, {});
+  assert.equal(h.posted[0].m.type, 'vac-document-review-request');
+  assert.equal(h.posted[0].o, VAULT);
+  offerDocumentReview(h, fixture); await settleDocumentReview(h);
+  assert.ok(h.byId.vacDocumentReviewConfirm);
+  assert.equal(h.fetches.length, 0, 'identity alone does not authorize the review');
+  h.byId.vacDocumentReviewConfirm.listeners.click();
+  await flush(); await flush();
+  assert.equal(h.fetches.length, 1);
+  assert.deepEqual(h.fetches[0].body.handoff, {audience: 'athena:l0:critic-review', nonce: fixture.state});
+  const delivered = h.posted.find(p => p.m.type === 'vac-vault-handoff');
+  assert.equal(delivered.o, VAULT); assert.equal(delivered.m.assertion, JWT);
+  assert.equal('session_token' in delivered.m, false);
+  for (const fn of h.listeners.message) fn({origin: VAULT, source: h.op,
+    data: {type: 'vac-vault-handoff-ack', state: fixture.state, status: 'review_accepted'}});
+  assert.match(h.byId.vacVaultHandoffMsg.textContent, /accepted your approval for one/);
+  assert.match(h.byId.vacVaultHandoffMsg.textContent, /not complete/);
+  assert.equal(h.navigations.length, 0);
+});
+for (const fault of ['actor', 'same-vendor', 'automatic-retry', 'second-reviewer', 'unbound-prompt', 'unbound-content', 'nonce']) {
+  test('Document review refuses ' + fault + ' without minting', async () => {
+    const fixture = documentReviewFixture((p, d) => {
+      if (fault === 'actor') p.actor.email = 'other@example.invalid';
+      if (fault === 'same-vendor') p.reviewer_vendor = p.input.binding.execute_vendor;
+      if (fault === 'automatic-retry') p.rail.automatic_retries = true;
+      if (fault === 'second-reviewer') p.reviewers.push({provider: 'google', model: 'another-fixture'});
+      if (fault === 'unbound-prompt') d.prompt = 'A substituted model instruction.';
+      if (fault === 'unbound-content') p.input.content = 'A different document.\n';
+    });
+    if (fault === 'nonce') fixture.preview.proposal_json += ' ';
+    const h = load('?handoff=document-review&state=' + fixture.state);
+    h.window.VACVaultHandoff.onVerified(FULL, {});
+    offerDocumentReview(h, fixture); await settleDocumentReview(h);
+    assert.equal(h.byId.vacDocumentReviewConfirm, undefined);
+    assert.equal(h.fetches.length, 0);
+    assert.ok(h.posted.some(p => p.m.type === 'vac-operation-refused'));
+  });
+}
+for (const fault of ['origin', 'source']) {
+  test('Document review ignores a different opener ' + fault, async () => {
+    const fixture = documentReviewFixture(), h = load('?handoff=document-review&state=' + fixture.state);
+    h.window.VACVaultHandoff.onVerified(FULL, {});
+    offerDocumentReview(h, fixture, fault === 'origin' ? 'https://other.invalid' : VAULT, fault === 'source' ? {} : h.op);
+    await flush(); await flush();
+    assert.equal(h.byId.vacDocumentReviewConfirm, undefined);
+    assert.equal(h.fetches.length, 0);
+  });
+}
+
+test('Document review accepts the actual Athena PostgreSQL preview without rewriting its canonical bytes', async () => {
+  // Direct output of Athena prepare_review in the same-packet PostgreSQL proof.
+  // The actor, provider responses and real scratch Git repository are fixtures;
+  // this checks the actual Python-to-JavaScript wire contract, not live consent.
+  const preview = JSON.parse(fs.readFileSync(path.join(__dirname, 'cross_repo', 'athena-document-review-20261217.json'), 'utf8'));
+  const fixture = {state: preview.proposal_sha256, preview};
+  const now = () => Date.parse(preview.proposal.rail.expiry) - 60000;
+  const h = load('?handoff=document-review&state=' + fixture.state, {now});
+  h.window.VACVaultHandoff.onVerified(FULL, {});
+  offerDocumentReview(h, fixture); await settleDocumentReview(h);
+  assert.ok(h.byId.vacDocumentReviewConfirm, JSON.stringify(h.posted));
+  assert.equal(h.fetches.length, 0);
+  h.byId.vacDocumentReviewConfirm.listeners.click();
+  await flush(); await flush();
+  assert.equal(h.fetches.length, 1);
+  assert.equal(h.fetches[0].body.handoff.nonce, preview.proposal_sha256);
+  assert.equal(h.fetches[0].body.handoff.audience, preview.audience);
+  assert.ok(h.posted.some(p => p.m.type === 'vac-vault-handoff' && p.o === VAULT));
+});
+
 function continuation() {
   const now = Date.now() / 1000;
   return {status:'identity_check_required',purpose:'decision_receipt',action:'confirm',

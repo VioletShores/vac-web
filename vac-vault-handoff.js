@@ -48,6 +48,15 @@
       resource: 'athena:l0:critic-review',
       action: 'critic_review'
     },
+    // One exact post-EXECUTE document review. Reuses the existing critic
+    // ceremony, with a distinct purpose-bound nonce and Athena permit scope.
+    'document-review': {
+      origin: 'https://api.athenapilot.ai',
+      audience: 'athena:l0:critic-review',
+      agent: 'athena-l0-critic-review-handoff',
+      resource: 'athena:l0:critic-review',
+      action: 'critic_review'
+    },
     'vault-store': {
       origin: 'https://api.athenapilot.ai',
       audience: 'athena:vault:store',
@@ -90,11 +99,12 @@
   var state = q.get('state') || '';
   var serviceOperation = kind === 'service-operation';
   var criticReview = kind === 'critic-review';
-  var reviewedHandoff = serviceOperation || criticReview;
+  var documentReview = kind === 'document-review';
+  var reviewedHandoff = serviceOperation || criticReview || documentReview;
   var valid = !!target && (reviewedHandoff ? /^[a-f0-9]{64}$/.test(state) : STATE_RE.test(state));
   var toAthena = reviewedHandoff || kind === 'decisions-confirm' || kind === 'owner-collaborate' || kind === 'narration-capture';
   var destination = toAthena ? 'Athena' : 'the Vault';
-  var actionName = criticReview ? 'A2 external critic review' :
+  var actionName = documentReview ? 'independent document review' : criticReview ? 'A2 external critic review' :
     (serviceOperation ? 'operation review' : (kind === 'decisions-confirm' ? 'confirmation' :
     kind === 'owner-collaborate' ? 'sign-in' : (kind === 'narration-capture' ? 'recording' : 'store')));
   var reviewAfterHandoff = kind === 'narration-capture';
@@ -158,6 +168,8 @@
     if (review) review.remove();
     var criticPanel = document.getElementById('vacCriticReview');
     if (criticPanel) criticPanel.remove();
+    var documentPanel = document.getElementById('vacDocumentReview');
+    if (documentPanel) documentPanel.remove();
   }
 
   // The canonical bytes come from the server-authored packet in the opener.
@@ -165,7 +177,7 @@
   // or accept an operation from URL parameters, local storage or another tab.
   function requestOperation() {
     if (!reviewedHandoff || !valid || !openerPresent()) return;
-    window.opener.postMessage({ type: criticReview ? 'vac-critic-review-request' :
+    window.opener.postMessage({ type: documentReview ? 'vac-document-review-request' : criticReview ? 'vac-critic-review-request' :
       'vac-service-operation-request', state: state }, target.origin);
   }
 
@@ -320,6 +332,7 @@
     if (!operation) return 'vac_operation_missing';
     if (!actorMatchesSubject(operation.actor)) return 'actor_subject_mismatch';
     if (Date.parse(operation.expiry) <= Date.now()) return 'vac_operation_expired';
+    if (documentReview && JSON.stringify(operation) !== operationJson) return 'vac_intent_replaced';
     return observationRecheckFault();
   }
   function refuseLive(code) { operationRefused(code, operation && operation.actor); }
@@ -1360,6 +1373,148 @@
     }, function () { if (generation === operationGeneration) operationRefused('vac_digest_unavailable'); });
   }
 
+  // Structural equality is not canonicalization. The server's canonical
+  // bytes alone are hashed; ordinary JSON property insertion order may differ.
+  function documentSameJSON(a, b, depth) {
+    if (a === b) return true;
+    if (!a || !b || typeof a !== 'object' || typeof b !== 'object' || (depth || 0) > 32 ||
+        Array.isArray(a) !== Array.isArray(b)) return false;
+    var ak = Object.keys(a).sort(), bk = Object.keys(b).sort();
+    return ak.length === bk.length && ak.every(function (key, i) {
+      return key === bk[i] && documentSameJSON(a[key], b[key], (depth || 0) + 1);
+    });
+  }
+
+  function documentPreviewFault(preview, proposal) {
+    var bad = 'vac_preview_shape_invalid', hex = /^[a-f0-9]{64}$/, sha = /^[a-f0-9]{40}$/;
+    if (!exactKeys(preview, ['purpose','proposal','proposal_json','proposal_sha256','audience',
+        'nonce','permit_issued','disclosure']) ||
+        preview.purpose !== 'post-execute-document-review' ||
+        preview.audience !== target.audience || preview.permit_issued !== false ||
+        preview.nonce !== state || preview.proposal_sha256 !== state ||
+        typeof preview.proposal_json !== 'string' || preview.proposal_json.length > 262144 ||
+        !/^[\x20-\x7e]+$/.test(preview.proposal_json)) return bad;
+    if (!exactKeys(proposal, ['version','purpose','actor','input','rail','policy','reviewers',
+        'reviewer_vendor','prompt_sha256','system_sha256','selection','allocation_sha256']) ||
+        proposal.version !== 1 || proposal.purpose !== 'post-execute-document-review' ||
+        !documentSameJSON(proposal, preview.proposal) ||
+        !exactKeys(proposal.actor, ['person_id','email','credential_id'])) return bad;
+    if (!actorMatchesSubject(proposal.actor.email)) return 'actor_subject_mismatch';
+    var input = proposal.input, rail = proposal.rail, d = preview.disclosure;
+    var binding = input && input.binding;
+    if (!input || input.version !== 1 || !binding || !rail ||
+        !Number.isSafeInteger(binding.task_id) || binding.task_id <= 0 ||
+        !Number.isSafeInteger(binding.packet_id) || binding.packet_id <= 0 ||
+        typeof binding.packet_ref !== 'string' || !binding.packet_ref ||
+        binding.principal !== proposal.actor.person_id || rail.principal !== binding.principal ||
+        rail.tenant_id !== binding.tenant_id || rail.task_id !== binding.task_id ||
+        rail.plan_hash !== binding.plan_hash || rail.execute_hash !== binding.execute_hash ||
+        rail.work_sha !== binding.work_sha || !sha.test(binding.work_sha) ||
+        !hex.test(binding.plan_hash) || !hex.test(binding.execute_hash) ||
+        typeof input.file !== 'string' || !/^(?:README\.md|docs\/notes\/[A-Za-z0-9_/-]+\.(?:md|txt))$/.test(input.file) ||
+        input.file.split('/').some(function (part) { return !part || part === '.' || part === '..'; }) ||
+        typeof input.content !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9 ,.!?;:()/_'\-]*\n$/.test(input.content) ||
+        !sha.test(input.blob_sha) || !hex.test(input.content_sha256) ||
+        typeof input.intent !== 'string' || !input.intent || input.intent.length > 65536 ||
+        !Array.isArray(proposal.reviewers) || proposal.reviewers.length !== 1 ||
+        !exactKeys(proposal.reviewers[0], ['provider','model']) ||
+        !safeStrings(proposal.reviewers[0]) ||
+        !proposal.reviewers[0].provider || !proposal.reviewers[0].model ||
+        typeof proposal.reviewer_vendor !== 'string' || !proposal.reviewer_vendor ||
+        typeof binding.execute_vendor !== 'string' || !binding.execute_vendor ||
+        proposal.reviewer_vendor.toLowerCase() === binding.execute_vendor.toLowerCase() ||
+        !hex.test(proposal.prompt_sha256) || !hex.test(proposal.system_sha256) ||
+        !hex.test(proposal.allocation_sha256) ||
+        typeof rail.approved_total_usd !== 'string' ||
+        !/^(?:0|[1-9][0-9]{0,5})(?:\.[0-9]{1,6})?$/.test(rail.approved_total_usd) ||
+        !(Number(rail.approved_total_usd) > 0) ||
+        rail.external_disclosure_requires_confirmation !== true ||
+        rail.automatic_retries !== false || rail.synthesis_vendor_allowed !== false ||
+        rail.provider_hard_cost_cap_enforced !== false ||
+        !awareTime(rail.expiry) || Date.parse(rail.expiry) <= Date.now()) return bad;
+    if (!exactKeys(d, ['input','system','prompt','reviewers','approved_total_usd','expiry',
+        'call_limit','automatic_retries','synthesis_vendor_allowed','provider_hard_cost_cap_enforced']) ||
+        !documentSameJSON(d.input, input) ||
+        !documentSameJSON(d.reviewers, proposal.reviewers) ||
+        d.approved_total_usd !== rail.approved_total_usd || d.expiry !== rail.expiry ||
+        d.call_limit !== 1 || d.automatic_retries !== false ||
+        d.synthesis_vendor_allowed !== false || d.provider_hard_cost_cap_enforced !== false ||
+        typeof d.prompt !== 'string' || !d.prompt || d.prompt.length > 131072 ||
+        typeof d.system !== 'string' || !d.system || d.system.length > 16384) return bad;
+    return null;
+  }
+
+  function renderDocumentPreview() {
+    if (!documentReview || !operation) return;
+    var old = document.getElementById('vacDocumentReview');
+    if (old) old.remove();
+    var p = operation.proposal, d = operation.disclosure;
+    var box = document.createElement('section'); box.id = 'vacDocumentReview';
+    box.style.cssText = 'max-height:60vh;overflow:auto;padding:14px 0;font:15px system-ui;text-align:left;';
+    var heading = document.createElement('h3'); heading.textContent = 'Review this document change';
+    box.appendChild(heading);
+    [
+      ['Document', p.input.file],
+      ['Reviewer', p.reviewer_vendor + ' · ' + p.reviewers[0].model],
+      ['Independence', 'The work was produced by ' + p.input.binding.execute_vendor + '.'],
+      ['Approved budget', 'US$' + p.rail.approved_total_usd + ' for one paid review. The provider does not enforce this as a hard spending cap.'],
+      ['Expiry', p.rail.expiry]
+    ].forEach(function (entry) {
+      var line = document.createElement('p'); line.textContent = entry[0] + ': ' + entry[1]; box.appendChild(line);
+    });
+    var content = document.createElement('pre');
+    content.textContent = p.input.content; content.style.cssText = 'white-space:pre-wrap;overflow-wrap:anywhere;padding:12px;background:#171c29;border-radius:8px;';
+    box.appendChild(content);
+    var notice = document.createElement('p');
+    notice.textContent = 'This document and its review instructions will be shared with the named model provider. One call is allowed, with no automatic retry or extra synthesis call. This approval does not merge or deploy the change.';
+    box.appendChild(notice);
+    var details = document.createElement('details'), summary = document.createElement('summary');
+    summary.textContent = 'See exactly what will be shared'; details.appendChild(summary);
+    var material = document.createElement('pre'); material.textContent = d.system + '\n\n' + d.prompt;
+    material.style.cssText = 'white-space:pre-wrap;overflow-wrap:anywhere;'; details.appendChild(material); box.appendChild(details);
+    var confirm = document.createElement('button'); confirm.id = 'vacDocumentReviewConfirm'; confirm.type = 'button';
+    confirm.textContent = 'Approve one independent review';
+    confirm.style.cssText = 'min-height:44px;margin:12px 0;padding:12px 22px;background:#10B981;color:#07130f;border:0;border-radius:12px;font:700 16px system-ui;';
+    confirm.addEventListener('click', function () {
+      if (operationConfirmed || sending || acked) return;
+      var fault = liveOperationFault(); if (fault) { refuseLive(fault); return; }
+      operationConfirmed = true; confirm.disabled = true; send();
+    });
+    box.appendChild(confirm); panel().appendChild(box);
+    show('info', 'Your identity is verified. Review the document and disclosure, then approve the single independent review.', false);
+  }
+
+  function receiveDocumentPreview(message) {
+    if (!documentReview || !sessionToken || !subject || operation || operationConfirmed || sending || acked ||
+        message.type !== 'vac-document-review-preview' || message.state !== state) return;
+    var preview, proposal, fault;
+    try {
+      preview = JSON.parse(JSON.stringify(message.preview));
+      proposal = JSON.parse(preview.proposal_json);
+      fault = documentPreviewFault(preview, proposal);
+    } catch (_error) { fault = 'vac_preview_shape_invalid'; }
+    if (fault) { operationRefused(fault); return; }
+    var generation = ++operationGeneration;
+    function hash(text) {
+      return window.crypto.subtle.digest('SHA-256', new TextEncoder().encode(text)).then(function (bytes) {
+        return Array.prototype.map.call(new Uint8Array(bytes), function (b) { return b.toString(16).padStart(2, '0'); }).join('');
+      });
+    }
+    Promise.all([hash(preview.proposal_json), hash(preview.disclosure.prompt),
+      hash(preview.disclosure.system), hash(proposal.input.content)]).then(function (hashes) {
+      if (generation !== operationGeneration) return;
+      var late = hashes[0] !== state ? 'vac_nonce_mismatch' :
+        hashes[1] !== proposal.prompt_sha256 || hashes[2] !== proposal.system_sha256 ||
+        hashes[3] !== proposal.input.content_sha256 ? 'vac_projection_digest_mismatch' :
+        documentPreviewFault(preview, proposal);
+      if (late) { operationRefused(late); return; }
+      operation = { actor: proposal.actor.email, expiry: proposal.rail.expiry,
+        proposal: proposal, disclosure: preview.disclosure };
+      operationJson = JSON.stringify(operation);
+      renderDocumentPreview();
+    }, function () { if (generation === operationGeneration) operationRefused('vac_digest_unavailable'); });
+  }
+
   function apiBase() {
     try { if (typeof API_BASE === 'string' && API_BASE) return API_BASE; } catch (e) {}
     return 'https://vac-system-production.up.railway.app';
@@ -1526,7 +1681,7 @@
     if (sending || acked || (kind === 'decisions-confirm' && (!challengeConsumed || !continuationFresh()))) return;
     if (reviewedHandoff && (!operationConfirmed || !operation ||
         !actorMatchesSubject(operation.actor) || Date.parse(operation.expiry) <= Date.now())) {
-      if (criticReview) renderCriticPreview(); else renderOperation(); return;
+      if (documentReview) renderDocumentPreview(); else if (criticReview) renderCriticPreview(); else renderOperation(); return;
     }
     // No opener (or it closed): deliver() says "return to the Vault tab"; nothing is minted.
     if (!openerPresent()) { deliver(); return; }
@@ -1567,7 +1722,12 @@
         if (!sessionToken || !subject) return;
         receiveCriticPreview(m); return;
       }
+      if (documentReview && m.type === 'vac-document-review-preview' && m.state === state) {
+        if (!sessionToken || !subject) return;
+        receiveDocumentPreview(m); return;
+      }
       if (m.type !== ACK || m.state !== state) return;
+      if (documentReview && m.status !== 'review_accepted') return;
       if (reviewedHandoff && (!operationConfirmed || !assertion)) return;
       if (acked || !delivered) return;
       if (kind === 'decisions-confirm' && (!challengeConsumed || !continuationFresh())) return;
@@ -1582,6 +1742,8 @@
         } else {
           show('warn', 'Athena checked your identity. The decision is still held; nothing has been authorised. Return to Athena for the next step.', false);
         }
+      } else if (documentReview) {
+        show('ok', 'Athena accepted your approval for one independent review. Return to Athena for its outcome. The review is not complete until its result is verified.', false);
       } else if (criticReview) {
         show('warn', operation && operation.recovery ?
           'Athena acknowledged the ONE replacement authorisation for TWO ADDITIONAL paid calls. ' + criticPriorCalls(operation) + '. No further retry is authorised. Check Athena for the exact job receipt and outcome; this is not proof of review completion and does NOT approve the Flux design task.' :
@@ -1657,11 +1819,12 @@
       sessionToken = token;
       subject = emailKey;
       if (reviewedHandoff) {
-        show('info', criticReview ?
+        show('info', documentReview ?
+          'Identity verified. Waiting for Athena’s exact document-review proposal; no review has been authorised.' : criticReview ?
           'Identity verified. Waiting for Athena’s exact external-critic policy. No model or Flux design task has been authorised.' :
           'Identity verified. Waiting for the exact operation from Athena; nothing has been authorised yet.', false);
         requestOperation();
-        if (criticReview) renderCriticPreview(); else renderOperation();
+        if (documentReview) renderDocumentPreview(); else if (criticReview) renderCriticPreview(); else renderOperation();
         return;
       }
       send();
