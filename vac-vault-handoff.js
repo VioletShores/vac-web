@@ -1990,6 +1990,7 @@
     if (!Array.isArray(p.reviewers) || p.reviewers.length !== 3 ||
         !p.reviewers.every(function (r) { return exactKeys(r, ['provider','model','family']) && named(r.provider) &&
           named(r.model) && named(r.family) && ['openai','google','xai'].indexOf(r.provider) >= 0 &&
+          r.family === documentProviderVendor(r.provider) &&
           terms.eligible_providers.indexOf(r.provider) >= 0; }) ||
         new Set(p.reviewers.map(function (r) { return r.provider; })).size !== p.reviewers.length ||
         new Set(p.reviewers.map(function (r) { return r.family; })).size !== p.reviewers.length ||

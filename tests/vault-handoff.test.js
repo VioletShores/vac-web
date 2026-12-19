@@ -381,6 +381,36 @@ test('canonical research v2: real Python preview commits full Unicode/float disc
   assert.equal(h.navigations.length, 0);
 });
 
+test('canonical research v2 displays the family for each provider before consent', async () => {
+  const {h, preview} = researchHarness();
+  h.window.VACVaultHandoff.onVerified(FULL);
+  offerResearch(h, preview); await settleResearch(h);
+  assert.ok(h.byId.vacCanonicalResearchConfirm);
+  const text = allText(h.byId.vacCanonicalResearch);
+  for (const r of preview.proposal.reviewers) {
+    assert.ok(text.includes(r.provider + ' · ' + r.model + ' · family ' + r.provider + ':'));
+  }
+  assert.equal(h.fetches.length, 0);
+  assert.equal(h.navigations.length, 0);
+});
+
+// Both views agree and all three families stay distinct. Each label still
+// needs to match its provider, including the exact spelling used by Athena.
+for (const families of [
+  ['google','openai','xai'], ['xai','google','openai'], ['openai','xai','google'],
+  ['google','xai','openai'], ['xai','openai','google'],
+  ['OpenAI','google','xai'], ['openai','unlisted','xai'],
+]) {
+  test('canonical research v2 refuses mismatched reviewer families ' + families.join('/'), async () => {
+    const v = researchFixture(), roster = v.proposal.reviewers;
+    assert.deepEqual(roster.map(r => r.provider), ['openai','google','xai']);
+    assert.equal(new Set(families).size, 3);
+    roster.forEach((r, i) => { r.family = families[i]; });
+    v.disclosure.reviewers = roster.map(r => ({...r}));
+    await researchRefusal(bindResearchFixture(v));
+  });
+}
+
 for (const [name, mutate, expected] of [
   ['foreign actor', v => { v.proposal.actor.email = 'other@example.invalid'; }, 'actor_subject_mismatch'],
   ['version downgrade', v => { v.proposal.version = 1; }],
