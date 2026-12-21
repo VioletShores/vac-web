@@ -2051,15 +2051,36 @@
   }
   function researchReturn() {
     if (document.getElementById('vacResearchReturn')) return;
+    var item = operation && operation.proposal && operation.proposal.item_id;
+    var label = item ? 'L0 #' + item : 'your original request';
+    var help = document.createElement('p');
+    help.id = 'vacResearchReturnHelp';
+    help.style.cssText = 'margin:8px auto 0;max-width:56ch;color:#c9d8e9;font:500 15px/1.45 system-ui';
+    var fallback = 'In your private Athena Hub, open “Follow one request” and check ' + label + '.';
+    help.textContent = 'This tab stays open. If Athena doesn’t appear, switch to the “Research consent” tab. ' + fallback;
     var back = document.createElement('button');
     back.type = 'button'; back.id = 'vacResearchReturn';
-    back.textContent = 'Return to Athena';
+    back.textContent = 'Return to Athena' + (item ? ' · ' + label : '');
+    back.setAttribute('aria-describedby', help.id);
     back.style.cssText = 'margin:14px auto 0;min-height:44px;padding:12px 20px;background:#32d3bf;color:#07131a;border:0;border-radius:12px;font:700 16px system-ui;cursor:pointer';
     back.addEventListener('click', function () {
-      if (openerPresent()) { window.opener.focus(); window.close(); }
-      else show('warn', 'Open the original request in your private Athena Hub to check its status.', false);
+      // focus() can silently do nothing. Keep the acknowledgement and never
+      // reconstruct the private URL, navigate the opener or submit again.
+      try {
+        if (!openerPresent()) { help.textContent = 'The original tab is unavailable. ' + fallback; return; }
+        help.textContent = 'Still here? Switch to the “Research consent” tab. ' + fallback;
+        window.opener.focus();
+      } catch (e) {
+        help.textContent = 'Switch to the “Research consent” tab manually. ' + fallback;
+      }
     });
-    panel().appendChild(back);
+    var el = panel();
+    el.style.maxHeight = '95dvh';
+    el.style.boxSizing = 'border-box';
+    el.style.overflowY = 'auto';
+    el.appendChild(back);
+    el.appendChild(help);
+    if (help.scrollIntoView) help.scrollIntoView({block:'nearest'});
   }
   function researchExpired() {
     clearTimeout(ackTimer);

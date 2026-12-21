@@ -554,6 +554,10 @@ test('canonical research v2 replaces a sent button with recovery on confirmed ex
     data:{type:'vac-research-expired',state:preview.nonce}}));
   assert.match(h.byId.vacVaultHandoffMsg.textContent, /preview expired/);
   assert.ok(h.byId.vacResearchReturn);
+  h.byId.vacResearchReturn.listeners.click();
+  assert.equal(h.op.focused, true);
+  assert.equal(h.closed, false);
+  assert.match(h.byId.vacVaultHandoffMsg.textContent, /preview expired/);
   assert.equal(h.fetches.length,1);
 });
 
@@ -602,6 +606,34 @@ test('canonical research v2 accepts only persisted-research ACK and never remint
   assert.match(h.byId.vacVaultHandoffMsg.textContent, /does not approve execution/);
   assert.equal(h.closed, false);
 });
+
+for (const mode of ['focused', 'ignored', 'throws', 'closed', 'detached']) {
+  test('canonical research return preserves the receipt when opener focus is ' + mode, async () => {
+    const {h, preview} = researchHarness();
+    h.window.VACVaultHandoff.onVerified(FULL); offerResearch(h, preview); await settleResearch(h);
+    h.byId.vacCanonicalResearchConfirm.listeners.click(); await flush(); await flush();
+    h.listeners.message.forEach(fn => fn({origin:VAULT, source:h.op,
+      data:{type:'vac-vault-handoff-ack', state:preview.nonce, status:'research_accepted'}}));
+    const original = h.byId.vacVaultHandoffMsg.textContent;
+    assert.match(original, /recorded acceptance/);
+    if (mode === 'ignored') h.op.focus = () => {};
+    if (mode === 'throws') h.op.focus = () => { throw Error('focus denied'); };
+    if (mode === 'closed') h.op.closed = true;
+    if (mode === 'detached') h.window.opener = null;
+    const back = h.byId.vacResearchReturn;
+    back.listeners.click(); back.listeners.click();
+    assert.equal(h.closed, false);
+    assert.equal(h.op.focused, mode === 'focused');
+    assert.equal(h.byId.vacVaultHandoffMsg.textContent, original);
+    assert.ok(back.textContent.includes('#' + preview.proposal.item_id));
+    const help = h.byId.vacResearchReturnHelp.textContent;
+    assert.match(help, /Hub/);
+    if (mode === 'ignored') assert.match(help, /Research consent/);
+    assert.equal(h.fetches.length, 1);
+    assert.equal(h.posted.filter(x => x.m.type === 'vac-vault-handoff').length, 1);
+    assert.equal(h.navigations.length, 0);
+  });
+}
 
 test('canonical research v2 missing digest facility fails closed with a usable refusal', async () => {
   const {h, preview} = researchHarness(); h.window.crypto = null;
