@@ -2114,11 +2114,24 @@
       if (operationConfirmed || sending || acked || researchDeliveryAttempted) return;
       var fault = liveOperationFault(); if (fault) { refuseLive(fault); return; }
       operationConfirmed = true; confirm.disabled = true;
-      confirm.style.display = 'none'; timer.textContent = 'Sending your decision to Athena…';
+      confirm.textContent = 'Sending approval…'; confirm.style.cursor = 'wait';
+      confirm.style.background = '#85cbff'; confirm.style.boxShadow = 'none';
+      timer.textContent = 'Sending your decision to Athena…';
       show('info', 'Sending your decision to Athena…', false);
       send();
     });
     confirm.style.cursor = 'pointer';
+    function highlight(on) {
+      if (confirm.disabled) return;
+      confirm.style.background = on ? '#54ead0' : '#10B981';
+      confirm.style.boxShadow = on ? '0 0 0 3px #111924,0 0 0 5px #79ceff' : 'none';
+    }
+    ['mouseenter','focus'].forEach(function (name) { confirm.addEventListener(name, function () { highlight(true); }); });
+    ['mouseleave','blur'].forEach(function (name) { confirm.addEventListener(name, function () { highlight(false); }); });
+    var feedback = document.createElement('div');
+    feedback.id = 'vacResearchFeedback'; feedback.setAttribute('role','status');
+    feedback.style.cssText = 'font:600 16px/1.5 system-ui;color:#edf7ff';
+    box.appendChild(feedback);
     box.appendChild(confirm); panel().appendChild(box);
     var current = operation;
     function tick() {
@@ -2246,6 +2259,24 @@
     el.setAttribute('data-tone', tone);
     el.style.borderTopColor = tone === 'ok' ? '#10B981' : (tone === 'error' ? '#F87171' : '#1E2230');
     document.getElementById('vacVaultHandoffMsg').textContent = text;
+    if (canonicalResearch && operationConfirmed) {
+      var button = document.getElementById('vacCanonicalResearchConfirm');
+      var feedback = document.getElementById('vacResearchFeedback');
+      if (button && feedback) {
+        var uncertain = tone === 'warn' || tone === 'error';
+        var label = acked ? '✓ Research approval received' : uncertain ? 'Check status in Athena' :
+          delivered ? 'Sent · Waiting for Athena…' : 'Sending approval…';
+        button.disabled = true;
+        button.textContent = label;
+        button.style.background = acked ? '#5be6ca' : uncertain ? '#ffd082' : '#85cbff';
+        button.style.cursor = acked || uncertain ? 'default' : 'wait';
+        document.getElementById('vacResearchTimer').textContent = label;
+        feedback.textContent = acked ? 'Research only. Execution still needs your approval.' :
+          uncertain ? 'Receipt unconfirmed. Check the original request before trying again.' : label;
+        if (acked || uncertain) researchReturn();
+        if (button.scrollIntoView) button.scrollIntoView({block:'nearest'});
+      }
+    }
     document.getElementById('vacVaultHandoffResend').style.display = withResend ? 'block' : 'none';
   }
 
@@ -2295,9 +2326,6 @@
       // After handing this one-use assertion to Athena, reconcile its existing
       // grant/job there. Missing ACK never starts a second mint or paid attempt.
       researchDeliveryAttempted = true;
-      var reviewBox = document.getElementById('vacCanonicalResearch');
-      if (reviewBox) reviewBox.remove();
-      researchReturn();
       try { window.opener.postMessage({ type: MSG, state: state, assertion: assertion }, target.origin); }
       catch (_error) {
         show('warn', 'Research acceptance is unconfirmed. Return to Athena to check or continue the existing request. Do not repeat this approval to resolve an uncertain outcome.', false);
