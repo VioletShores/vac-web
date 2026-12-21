@@ -330,6 +330,7 @@
     if (researchPanel) researchPanel.remove();
     show('error', refusalText(r, actor), false);
     signalRefusal(r);
+    if (canonicalResearch && reason === 'vac_operation_expired') researchExpired();
   }
   // One account-key convention for every VAC identity gate, identical to
   // Athena #1769 actor_account: the value must be 1-320 printable ASCII
@@ -2048,15 +2049,42 @@
     return Promise.all(checks.map(function (check) { return researchHash(check[0]).then(function (sha) { return sha === check[1]; }); }))
       .then(function (values) { return values.every(Boolean); });
   }
+  function researchReturn() {
+    if (document.getElementById('vacResearchReturn')) return;
+    var back = document.createElement('button');
+    back.type = 'button'; back.id = 'vacResearchReturn';
+    back.textContent = 'Return to Athena';
+    back.style.cssText = 'margin:14px auto 0;min-height:44px;padding:12px 20px;background:#32d3bf;color:#07131a;border:0;border-radius:12px;font:700 16px system-ui;cursor:pointer';
+    back.addEventListener('click', function () {
+      if (openerPresent()) { window.opener.focus(); window.close(); }
+      else show('warn', 'Open the original request in your private Athena Hub to check its status.', false);
+    });
+    panel().appendChild(back);
+  }
+  function researchExpired() {
+    clearTimeout(ackTimer);
+    var box = document.getElementById('vacCanonicalResearch');
+    if (box) box.remove();
+    show('warn', 'Research preview expired. Return to Athena and choose Prepare research preview on this same request. Your packet is saved.', false);
+    researchReturn();
+  }
   function renderResearchPreview() {
     if (!canonicalResearch || !operation) return;
     var old = document.getElementById('vacCanonicalResearch'); if (old) old.remove();
     var p = operation.proposal, c = operation.contract, d = operation.disclosure;
     var box = document.createElement('section'); box.id = 'vacCanonicalResearch';
-    box.style.cssText = 'max-height:60vh;overflow:auto;padding:14px 0;font:15px system-ui;text-align:left;';
-    function line(text) { var e = document.createElement('p'); e.textContent = text; box.appendChild(e); }
+    box.style.cssText = 'max-height:55dvh;max-width:720px;margin:12px auto 0;overflow:auto;overflow-wrap:anywhere;padding:0 14px 14px;background:#111924;border:1px solid #273846;border-radius:14px;font:15px/1.5 system-ui;text-align:left;';
+    function line(text) {
+      var e = document.createElement('p'); e.style.cssText='margin:8px 0;color:#dae5ee';
+      e.textContent = text; box.appendChild(e);
+    }
+    var timer = document.createElement('div');
+    timer.id = 'vacResearchTimer';
+    timer.style.cssText = 'position:sticky;top:0;padding:12px 0;background:#111924;font-weight:700;font-variant-numeric:tabular-nums';
+    box.appendChild(timer);
     function detail(title, text) {
       var el = document.createElement('details'), head = document.createElement('summary'), pre = document.createElement('pre');
+      el.style.cssText='border-top:1px solid #2a3846;padding:9px 0'; head.style.cssText='cursor:pointer;color:#9fcafa';
       head.textContent = title; pre.textContent = text;
       pre.style.cssText = 'white-space:pre-wrap;overflow-wrap:anywhere;';
       el.appendChild(head); el.appendChild(pre); box.appendChild(el);
@@ -2070,7 +2098,7 @@
       line(r.provider + ' · ' + r.model + ' · family ' + r.family + ': one paid call, up to ' + c.max_tokens_by_provider[r.provider] + ' output tokens.');
     });
     line('Approved exposure: US$' + d.approved_total_usd + '. Providers do not enforce this as a hard spending cap.');
-    line('Consent expires: ' + d.expiry + '. No automatic retry or extra synthesis call is authorised.');
+    line('No automatic retry or extra synthesis call is authorised.');
     line('The complete material below will be sent to each named provider. This page does not establish their data residency or retention policy.');
     detail('Full instructions and prompt sent to every provider', d.system + '\n\n' + d.prompt);
     d.input.sources.forEach(function (s) {
@@ -2085,9 +2113,24 @@
     confirm.addEventListener('click', function () {
       if (operationConfirmed || sending || acked || researchDeliveryAttempted) return;
       var fault = liveOperationFault(); if (fault) { refuseLive(fault); return; }
-      operationConfirmed = true; confirm.disabled = true; send();
+      operationConfirmed = true; confirm.disabled = true;
+      confirm.style.display = 'none'; timer.textContent = 'Sending your decision to Athena…';
+      show('info', 'Sending your decision to Athena…', false);
+      send();
     });
+    confirm.style.cursor = 'pointer';
     box.appendChild(confirm); panel().appendChild(box);
+    var current = operation;
+    function tick() {
+      if (operation !== current || operationConfirmed || researchDeliveryAttempted || acked) return;
+      var left = Math.ceil((Date.parse(current.expiry) - Date.now()) / 1000);
+      if (left <= 0) { refuseLive('vac_operation_expired'); return; }
+      timer.style.color = left <= 30 ? '#ffcb78' : '#4fe3cf';
+      timer.textContent = 'Research approval · ' + Math.floor(left / 60) + ':' + String(left % 60).padStart(2, '0') +
+        (left <= 30 ? ' left · Allow time for delivery' : ' left');
+      setTimeout(tick, 1000);
+    }
+    tick();
     show('info', 'Your identity is verified. Read the complete disclosure before approving the research calls. Nothing has been queued by this page.', false);
   }
   function receiveResearchPreview(message) {
@@ -2252,6 +2295,9 @@
       // After handing this one-use assertion to Athena, reconcile its existing
       // grant/job there. Missing ACK never starts a second mint or paid attempt.
       researchDeliveryAttempted = true;
+      var reviewBox = document.getElementById('vacCanonicalResearch');
+      if (reviewBox) reviewBox.remove();
+      researchReturn();
       try { window.opener.postMessage({ type: MSG, state: state, assertion: assertion }, target.origin); }
       catch (_error) {
         show('warn', 'Research acceptance is unconfirmed. Return to Athena to check or continue the existing request. Do not repeat this approval to resolve an uncertain outcome.', false);
@@ -2276,7 +2322,7 @@
     ackTimer = setTimeout(function () {
       if (!acked) {
         show('warn', canonicalResearch ?
-          'Athena has not acknowledged research acceptance here. Return to Athena to check or continue the existing request; do not repeat this approval. No research completion or execution approval is established.' : replacement ?
+          'Athena has not acknowledged your approval yet. Return to Athena to check this request before taking any further action.' : replacement ?
           'Replacement outcome UNKNOWN: Athena has not acknowledged here. TWO ADDITIONAL paid calls may already have started. Do NOT retry or repeat VAC; check Athena’s exact job receipt. Prior timed-out calls may be charged.' :
           destination + ' has not confirmed yet. Switch back to it; if it is still waiting, ' +
           'come back here and tap “Send to ' + destination + ' again”.', !replacement && !canonicalResearch);
@@ -2337,6 +2383,10 @@
       if (canonicalResearch && m.type === 'vac-canonical-research-preview' && m.state === state) {
         if (!sessionToken || !subject) return;
         receiveResearchPreview(m); return;
+      }
+      if (canonicalResearch && m.type === 'vac-research-expired' && m.state === state && !acked && operation) {
+        operationGeneration++; operation = null; assertion = null; sessionToken = null;
+        researchExpired(); return;
       }
       if (m.type !== ACK || m.state !== state) return;
       if (documentReview && m.status !== 'review_accepted') return;

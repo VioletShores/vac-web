@@ -543,6 +543,19 @@ test('canonical research v2 requires the exact opener and full verified session'
   offerResearch(h, preview); await settleResearch(h); assert.ok(h.byId.vacCanonicalResearchConfirm);
 });
 
+test('canonical research v2 replaces a sent button with recovery on confirmed expiry', async () => {
+  const {h, preview} = researchHarness();
+  h.window.VACVaultHandoff.onVerified(FULL); offerResearch(h, preview); await settleResearch(h);
+  assert.match(h.byId.vacResearchTimer.textContent, /left/);
+  h.byId.vacCanonicalResearchConfirm.listeners.click(); await flush(); await flush();
+  assert.ok(!h.byId.vacCanonicalResearchConfirm);
+  h.listeners.message.forEach(fn=>fn({origin:VAULT,source:h.op,
+    data:{type:'vac-research-expired',state:preview.nonce}}));
+  assert.match(h.byId.vacVaultHandoffMsg.textContent, /preview expired/);
+  assert.ok(h.byId.vacResearchReturn);
+  assert.equal(h.fetches.length,1);
+});
+
 test('canonical research v2 refuses expired consent at the click without minting', async () => {
   let now = RESEARCH_NOW;
   const {h, preview} = researchHarness(undefined, {now:()=>now});
