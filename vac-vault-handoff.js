@@ -1995,7 +1995,9 @@
         new Set(p.reviewers.map(function (r) { return r.provider; })).size !== p.reviewers.length ||
         new Set(p.reviewers.map(function (r) { return r.family; })).size !== p.reviewers.length ||
         !exactKeys(p.selection, ['decision_id','data_points','status','execution_authority']) ||
-        !named(p.selection.decision_id) || !id(p.selection.data_points) || p.selection.status !== 'ranked' ||
+        !named(p.selection.decision_id) || p.selection.status !== 'ranked' ||
+        // SignalRank has a valid decision ID even on a first request with zero observations.
+        !Number.isSafeInteger(p.selection.data_points) || p.selection.data_points < 0 ||
         p.selection.execution_authority !== false) return bad;
     var providers = p.reviewers.map(function (r) { return r.provider; });
     if (!exactKeys(c, ['version','purpose','binding','proposal_sha256','research_account','item_id','request_sha256',
@@ -2061,6 +2063,9 @@
     }
     var heading = document.createElement('h3'); heading.textContent = 'Review the research disclosure'; box.appendChild(heading);
     line('Request: ' + p.binding.packet_ref + '. This is research for your existing request. Execution still needs its separate approval.');
+    if (p.selection.data_points === 0) {
+      line('SignalRank had no prior results from your trust history for this ranking. It used available model information.');
+    }
     p.reviewers.forEach(function (r) {
       line(r.provider + ' · ' + r.model + ' · family ' + r.family + ': one paid call, up to ' + c.max_tokens_by_provider[r.provider] + ' output tokens.');
     });
