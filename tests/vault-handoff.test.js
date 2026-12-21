@@ -543,6 +543,20 @@ test('canonical research v2 requires the exact opener and full verified session'
   offerResearch(h, preview); await settleResearch(h); assert.ok(h.byId.vacCanonicalResearchConfirm);
 });
 
+test('canonical research v2 replaces a sent button with recovery on confirmed expiry', async () => {
+  const {h, preview} = researchHarness();
+  h.window.VACVaultHandoff.onVerified(FULL); offerResearch(h, preview); await settleResearch(h);
+  assert.match(h.byId.vacResearchTimer.textContent, /left/);
+  h.byId.vacCanonicalResearchConfirm.listeners.click(); await flush(); await flush();
+  assert.ok(h.byId.vacCanonicalResearchConfirm.disabled);
+  assert.match(h.byId.vacCanonicalResearchConfirm.textContent, /Waiting/);
+  h.listeners.message.forEach(fn=>fn({origin:VAULT,source:h.op,
+    data:{type:'vac-research-expired',state:preview.nonce}}));
+  assert.match(h.byId.vacVaultHandoffMsg.textContent, /preview expired/);
+  assert.ok(h.byId.vacResearchReturn);
+  assert.equal(h.fetches.length,1);
+});
+
 test('canonical research v2 refuses expired consent at the click without minting', async () => {
   let now = RESEARCH_NOW;
   const {h, preview} = researchHarness(undefined, {now:()=>now});
@@ -567,7 +581,10 @@ test('canonical research v2 cannot send a stale mint after the verified person c
 test('canonical research v2 accepts only persisted-research ACK and never remints after missing ACK', async () => {
   const {h, preview} = researchHarness();
   h.window.VACVaultHandoff.onVerified(FULL); offerResearch(h, preview); await settleResearch(h);
-  h.byId.vacCanonicalResearchConfirm.listeners.click(); await flush(); await flush();
+  const button = h.byId.vacCanonicalResearchConfirm;
+  assert.equal(button.style.cursor,'pointer');
+  button.listeners.mouseenter(); assert.match(button.style.boxShadow,/3px/);
+  button.listeners.click(); assert.match(button.textContent,/Sending/); await flush(); await flush();
   const ack = status => h.listeners.message.forEach(f=>f({origin:VAULT,source:h.op,
     data:{type:'vac-vault-handoff-ack',state:preview.nonce,status}}));
   ack('review_accepted'); assert.notEqual(h.byId.vacVaultHandoff.attrs['data-tone'], 'ok');
@@ -577,7 +594,9 @@ test('canonical research v2 accepts only persisted-research ACK and never remint
   h.byId.vacVaultHandoffResend.listeners.click(); h.window.VACVaultHandoff.onVerified(FULL); await flush();
   assert.equal(h.fetches.length, 1);
   assert.equal(h.posted.filter(x=>x.m.type==='vac-vault-handoff').length, 1);
+  assert.match(button.textContent,/Check status/);
   ack('research_accepted');
+  assert.match(button.textContent,/approval received/); assert.ok(button.disabled);
   assert.match(h.byId.vacVaultHandoffMsg.textContent, /recorded acceptance/);
   assert.match(h.byId.vacVaultHandoffMsg.textContent, /does not mean research is complete/);
   assert.match(h.byId.vacVaultHandoffMsg.textContent, /does not approve execution/);
