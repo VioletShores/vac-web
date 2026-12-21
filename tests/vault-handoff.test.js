@@ -381,6 +381,29 @@ test('canonical research v2: real Python preview commits full Unicode/float disc
   assert.equal(h.navigations.length, 0);
 });
 
+test('canonical research v2 discloses zero prior observations and still waits for consent', async () => {
+  const v = researchFixture();
+  v.proposal.selection.data_points = 0;
+  const {h, preview} = researchHarness(bindResearchFixture(v));
+  h.window.VACVaultHandoff.onVerified(FULL);
+  offerResearch(h, preview); await settleResearch(h);
+  assert.ok(h.byId.vacCanonicalResearchConfirm);
+  assert.match(allText(h.byId.vacCanonicalResearch), /no prior results/i);
+  assert.equal(h.fetches.length, 0);
+  assert.equal(h.navigations.length, 0);
+});
+
+test('canonical research v2 requires an integer count and positive identifiers', async () => {
+  for (const count of [-1, 0.5, '0', null, false, Number.MAX_SAFE_INTEGER + 1]) {
+    const v = researchFixture();
+    v.proposal.selection.data_points = count;
+    await researchRefusal(bindResearchFixture(v));
+  }
+  const zeroId = researchFixture();
+  zeroId.proposal.item_id = zeroId.contract.item_id = zeroId.proposal.terms.item_id = 0;
+  await researchRefusal(bindResearchFixture(zeroId));
+});
+
 test('canonical research v2 displays the family for each provider before consent', async () => {
   const {h, preview} = researchHarness();
   h.window.VACVaultHandoff.onVerified(FULL);
