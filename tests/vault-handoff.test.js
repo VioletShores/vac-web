@@ -28,7 +28,7 @@ function el() {
     addEventListener(t, f) { this.listeners[t] = f; } };
 }
 
-function load(search, { opener = 'present', authFetch, now, perf } = {}) {
+function load(search, { opener = 'present', authFetch, now, perf, source = SRC } = {}) {
   const posted = [];
   const fetches = [];
   const listeners = {};
@@ -74,7 +74,7 @@ function load(search, { opener = 'present', authFetch, now, perf } = {}) {
     setTimeout: (f, ms) => { timers.push({ f, ms }); return timers.length; }, clearTimeout: () => {},
     history: { pushState: (...a) => navigations.push(a), replaceState: (...a) => navigations.push(a) } };
   ctx.window.window = ctx.window;
-  vm.runInNewContext(SRC, Object.assign(ctx, { self: window }));
+  vm.runInNewContext(source, Object.assign(ctx, { self: window }));
   return { window, posted, fetches, listeners, byId, op, timers, navigations, get closed() { return closed; } };
 }
 
@@ -152,11 +152,82 @@ function bindCodeFixture(v) {
   v.proposal_json=codeFixtureJSON(p);v.proposal_sha256=sha(v.proposal_json);v.nonce=v.proposal_sha256;
   return v;
 }
-async function codeRefusal(v, expected='vac_preview_shape_invalid') {
-  const {h}=codeHarness(v);h.window.VACVaultHandoff.onVerified(FULL);offerCode(h,v);await settleCode(h);
+async function codeRefusal(v, expected='vac_preview_shape_invalid', options) {
+  const {h}=codeHarness(v,options);h.window.VACVaultHandoff.onVerified(FULL);offerCode(h,v);await settleCode(h);
   assert.ok(!h.byId.vacDocumentReviewConfirm);assert.equal(h.fetches.length,0);
   assert.equal(h.posted.find(x=>x.m.type==='vac-operation-refused')?.m.code,expected);
 }
+
+// These are public, synthetic inputs. Only this test VM replaces the private
+// composite digest. The shipped digest must reject this fixture.
+function copyFixture() {
+  const v=codeFixture(),p=v.proposal,i=p.input,m=i.metric,b=i.binding;
+  p.selection.profile_evidence={domain:'code'};
+  m.run_attempt=1;m.event='push';
+  const proof=m.verification_copy={purpose:'verification_only',task_id:b.task_id,work_sha:b.work_sha,
+    tested_sha:'a'.repeat(40),tested_tree_sha:'b'.repeat(40),fixture_changes:{
+      '.github/workflows/test.yml':{before:'e'.repeat(40),after:m.workflow_blob},
+      'fixtures/package.json':{before:null,after:'c'.repeat(40)},
+      'fixtures/package-lock.json':{before:null,after:'d'.repeat(40)}
+    }};
+  for(const job of [...Object.values(m.jobs),...Object.values(m.checkouts)]) {
+    job.checkout_sha=proof.tested_sha;job.checkout_tree_sha=proof.tested_tree_sha;
+  }
+  m.jobs.pytest.accounting={joined_nodes:[],collection_skips:{},skipped_nodes:0};
+  i.review_context={north_star:i.intent,acceptance:i.primary_metric.condition,
+    plan_scope:i.changed_files.map(f=>f.path),earlier_objections:['Check the original requirement.']};
+  v.disclosure.system+=' Review the original work and exclude the test fixtures.';
+  return bindCodeFixture(v);
+}
+function copyHarnessOptions() {
+  const v=copyFixture(),i=v.proposal.input,b=i.binding,m=i.metric;
+  const pin=crypto.createHash('sha256').update(codeFixtureJSON({
+    packet_id:b.packet_id,packet_ref:b.packet_ref,task_id:b.task_id,work_sha:b.work_sha,work_tree_sha:i.work_tree_sha,
+    run_id:m.run_id,run_attempt:m.run_attempt,event:m.event,verification_copy:m.verification_copy,
+    test_files:i.primary_metric.ci_tests.test_files,plan_scope:i.review_context.plan_scope,
+    earlier_objections:i.review_context.earlier_objections,system:v.disclosure.system
+  })).digest('hex');
+  return {source:SRC.replace(/var COPY_PIN = '[a-f0-9]{64}'/,"var COPY_PIN = '"+pin+"'")};
+}
+test('the production copy digest rejects synthetic work even with fresh proposal hashes',async()=>{
+  await codeRefusal(copyFixture(),'vac_projection_digest_mismatch');
+});
+test('code review v2 discloses the pinned verification copy before one deliberate owner consent',async()=>{
+  const {h,v}=codeHarness(copyFixture(),copyHarnessOptions());h.window.VACVaultHandoff.onVerified(FULL);
+  offerCode(h,v);await settleCode(h);
+  const text=allText(h.byId.vacDocumentReview);
+  assert.match(text,/separate verification copy/);assert.match(text,/excluded from delivery/);
+  assert.doesNotMatch(text,/passed on this work tree/);
+  for(const file of Object.keys(v.proposal.input.metric.verification_copy.fixture_changes))assert.ok(text.includes(file));
+  assert.ok(text.includes(v.disclosure.prompt));assert.ok(text.includes(v.proposal_json));
+  assert.equal(h.fetches.length,0);
+  h.byId.vacDocumentReviewConfirm.listeners.click();await flush();await flush();
+  assert.equal(h.fetches.length,1);assert.equal(h.fetches[0].body.handoff.nonce,v.proposal_sha256);
+  assert.deepEqual(h.fetches[0].body.actions,['critic_review']);
+});
+
+const copyMismatch='vac_projection_digest_mismatch';
+for(const [name,change,expected] of [
+  ['actor',v=>v.proposal.actor.email='other@example.invalid','actor_subject_mismatch'],
+  ['task',(v,i,m)=>m.verification_copy.task_id=i.binding.task_id=v.proposal.rail.task_id=99,copyMismatch],
+  ['packet',(v,i)=>i.binding.packet_id++,copyMismatch],
+  ['work tree',(v,i,m)=>m.work_tree_sha=i.work_tree_sha='f'.repeat(40),copyMismatch],
+  ['test tree',(v,i,m)=>m.verification_copy.tested_tree_sha=i.work_tree_sha],
+  ['checkout',(v,i,m)=>m.checkouts.protected.checkout_sha=i.binding.work_sha],
+  ['job tree',(v,i,m)=>m.jobs.pytest.checkout_tree_sha=i.work_tree_sha],
+  ['attempt',(v,i,m)=>m.run_attempt++],
+  ['run',(v,i,m)=>m.run_id++,copyMismatch],
+  ['extra fixture',(v,i,m)=>m.verification_copy.fixture_changes['extra.py']={before:null,after:null}],
+  ['missing lock',(v,i,m)=>delete m.verification_copy.fixture_changes['fixtures/package-lock.json']],
+  ['workflow',(v,i,m)=>m.verification_copy.fixture_changes['.github/workflows/test.yml'].before=m.workflow_blob,copyMismatch],
+  ['test accounting',(v,i,m)=>m.jobs.pytest.accounting.joined_nodes=['tests/test_unicode_roundtrip.py::test_x']],
+  ['scope',(v,i)=>i.review_context.plan_scope.push('other.py')],
+  ['instructions',v=>v.disclosure.system+=' extra',copyMismatch],
+  ['selection domain',v=>v.proposal.selection.domain='code']
+])test('code review v2 refuses rebound verification copy with changed '+name,async()=>{
+  const v=copyFixture(),i=v.proposal.input;change(v,i,i.metric);
+  await codeRefusal(bindCodeFixture(v),expected,copyHarnessOptions());
+});
 
 for (const name of ['pytest','protected','real-postgres','consent-fixture-evidence','vault-isolation-evidence','runner-image-smoke']) {
   for (const fault of ['missing','foreign-tree','wrong-job']) {
