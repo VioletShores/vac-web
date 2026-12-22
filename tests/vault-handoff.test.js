@@ -3510,3 +3510,36 @@ test('an expiry while verifying is reported by the original request only and can
   assert.ok(h.byId.vacReviewReturn);
   assert.equal(h.fetches.length,0);
 });
+
+test('review buttons show progress at the click and close only on a requested, matching return',async()=>{
+  const {h,v}=codeHarness();
+  h.window.VACVaultHandoff.onVerified(FULL);offerCode(h,v);await settleCode(h);
+  const confirm=h.byId.vacDocumentReviewConfirm, back=h.byId.vacReviewReturn;
+  const deliver=(data,source=h.op,origin=VAULT)=>h.listeners.message.forEach(f=>f({origin,source,data}));
+  const ready={type:'vac-document-review-return-ready',state:v.nonce};
+  for(const button of [confirm,back]){
+    assert.equal(button.style.cursor,'pointer');
+    button.listeners.mouseenter();assert.equal(button.style.background,'#54ead0');
+    button.listeners.pointerdown();assert.equal(button.style.transform,'translateY(2px)');
+    button.listeners.pointerup();button.listeners.mouseleave();assert.equal(button.style.boxShadow,'none');
+    button.listeners.focus();assert.match(button.style.boxShadow,/79ceff/);button.listeners.blur();
+  }
+  confirm.listeners.click();confirm.listeners.click();
+  assert.equal(confirm.attrs['aria-busy'],'true');assert.match(confirm.textContent,/Sending/);
+  assert.ok(confirm.disabled&&back.disabled);
+  await flush();await flush();
+  assert.match(confirm.textContent,/Waiting/);assert.equal(h.fetches.length,1);
+  back.listeners.click();deliver(ready);assert.equal(h.closed,false);
+  deliver({type:'vac-vault-handoff-ack',state:v.nonce,status:'review_accepted'});
+  assert.match(confirm.textContent,/Approval received/);assert.equal(confirm.attrs['aria-busy'],'false');
+  assert.ok(!back.disabled);deliver(ready);assert.equal(h.closed,false);
+  h.op.focus=()=>{};back.listeners.click();assert.match(back.textContent,/Returning/);
+  assert.deepEqual(JSON.parse(JSON.stringify(h.posted.at(-1))),{o:VAULT,m:{type:'vac-document-review-return',state:v.nonce}});
+  deliver(ready,{});deliver(ready,h.op,'https://other.invalid');deliver({...ready,state:'wrong'});
+  assert.equal(h.closed,false);
+  h.timers.find(t=>t.ms===1500).f();deliver(ready);assert.equal(h.closed,false);
+  assert.match(back.textContent,/again/);assert.match(h.byId.vacReviewReturnHelp.textContent,/Switch to/);
+  back.listeners.click();deliver(ready);assert.equal(h.closed,true);
+  assert.equal(h.posted.filter(p=>p.m.type==='vac-vault-handoff').length,1);
+  assert.equal(h.fetches.length,1);assert.equal(h.navigations.length,0);
+});
