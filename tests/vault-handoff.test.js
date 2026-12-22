@@ -75,7 +75,7 @@ function load(search, { opener = 'present', authFetch, now, perf, source = SRC }
     history: { pushState: (...a) => navigations.push(a), replaceState: (...a) => navigations.push(a) } };
   ctx.window.window = ctx.window;
   vm.runInNewContext(source, Object.assign(ctx, { self: window }));
-  return { window, posted, fetches, listeners, byId, op, timers, navigations, get closed() { return closed; } };
+  return { window, document, posted, fetches, listeners, byId, op, timers, navigations, get closed() { return closed; } };
 }
 
 const FULL = { authenticated: true, session_token: 'sess.sig', session: { auth_level: 'full', email: 'Owner@Example.invalid', token: 'sess.sig' } };
@@ -702,6 +702,8 @@ test('canonical research v2 replaces a sent button with recovery on confirmed ex
   h.listeners.message.forEach(fn=>fn({origin:VAULT,source:h.op,
     data:{type:'vac-research-expired',state:preview.nonce}}));
   assert.match(h.byId.vacVaultHandoffMsg.textContent, /preview expired/);
+  assert.match(h.byId.vacVaultHandoffMsg.textContent, /Receipt unconfirmed.*Do not approve again/);
+  assert.doesNotMatch(h.byId.vacVaultHandoffMsg.textContent, /Prepare research preview/);
   assert.ok(h.byId.vacResearchReturn);
   h.byId.vacResearchReturn.listeners.click();
   assert.equal(h.op.focused, true);
@@ -3543,3 +3545,136 @@ test('review buttons show progress at the click and close only on a requested, m
   assert.equal(h.posted.filter(p=>p.m.type==='vac-vault-handoff').length,1);
   assert.equal(h.fetches.length,1);assert.equal(h.navigations.length,0);
 });
+
+function researchSignal(h, preview, type, source = h.op, origin = VAULT, state = preview.nonce) {
+  for (const f of h.listeners.message) f({origin,source,data:{type,state}});
+}
+test('verified research owner sees the return action above the profile with no proposal', async () => {
+  const {h, preview} = researchHarness(), step = reviewResultStep(h);
+  h.window.VACVaultHandoff.onVerified(FULL);
+  step.nextFrame();
+  assert.equal(step.children[0],h.byId.vacVaultHandoff);
+  assert.equal(step.scrolled,h.byId.vacVaultHandoff);
+  assert.equal(step.focused,h.byId.vacVaultHandoffMsg);
+  assert.equal(h.byId.vacVaultHandoff.attrs['aria-label'],'Athena research');
+  assert.match(h.byId.vacVaultHandoffMsg.textContent,/Prepare research preview/);
+  const back = h.byId.vacResearchReturn;
+  assert.match(back.textContent,/Return to Athena/);
+  back.listeners.focus(); assert.match(back.style.boxShadow,/79ceff/);
+  back.listeners.pointerdown(); assert.equal(back.style.transform,'translateY(2px)');
+  assert.equal(h.byId.vacCanonicalResearchConfirm,undefined);
+  assert.equal(h.fetches.length,0);
+  back.listeners.click();
+  offerResearch(h,preview); await settleResearch(h);
+  assert.ok(h.byId.vacCanonicalResearchConfirm);
+  assert.equal(h.byId.vacResearchReturn,undefined);
+  researchSignal(h,preview,'vac-research-return-ready');
+  assert.equal(h.closed,false,'late navigation response must not dismiss an arriving disclosure');
+  assert.equal(h.fetches.length,0);
+});
+
+for (const when of ['during biometrics','while waiting','during validation']) {
+  test('research preview expires ' + when + ' and cannot resurrect a stale approval', async () => {
+    const {h,preview} = researchHarness();
+    const expired = 'vac-research-expired';
+    if (when !== 'during biometrics') h.window.VACVaultHandoff.onVerified(FULL);
+    researchSignal(h,preview,expired,{});
+    researchSignal(h,preview,expired,h.op,'https://other.invalid');
+    researchSignal(h,preview,expired,h.op,VAULT,'0'.repeat(64));
+    assert.doesNotMatch(h.byId.vacVaultHandoffMsg?.textContent || '', /preview expired/);
+    if (when === 'during validation') offerResearch(h,preview);
+    researchSignal(h,preview,expired);
+    if (when === 'during biometrics') {
+      assert.equal(h.byId.vacVaultHandoff,undefined);
+      h.window.VACVaultHandoff.onVerified(FULL);
+    }
+    assert.match(h.byId.vacVaultHandoffMsg.textContent,/preview expired/);
+    assert.ok(h.byId.vacResearchReturn);
+    offerResearch(h,preview); await flush(); await flush();
+    assert.equal(h.byId.vacCanonicalResearchConfirm,undefined);
+    assert.equal(h.fetches.length,0);
+    assert.equal(h.posted.filter(p=>p.m.type==='vac-vault-handoff').length,0);
+  });
+}
+
+test('research return only closes after an explicit click and a timely reply from the same opener', () => {
+  const {h,preview}=researchHarness();
+  h.window.VACVaultHandoff.onVerified(FULL);
+  const ready='vac-research-return-ready', back=h.byId.vacResearchReturn;
+  researchSignal(h,preview,ready); assert.equal(h.closed,false);
+  back.listeners.click(); back.listeners.click();
+  assert.equal(h.posted.filter(p=>p.m.type==='vac-research-return').length,1);
+  assert.deepEqual(JSON.parse(JSON.stringify(h.posted.at(-1))),{o:VAULT,m:{type:'vac-research-return',state:preview.nonce}});
+  researchSignal(h,preview,ready,{});
+  researchSignal(h,preview,ready,h.op,'https://other.invalid');
+  researchSignal(h,preview,ready,h.op,VAULT,'0'.repeat(64));
+  researchSignal(h,preview,'vac-document-review-return-ready');
+  assert.equal(h.closed,false);
+  h.timers.find(t=>t.ms===1500).f();
+  researchSignal(h,preview,ready); assert.equal(h.closed,false);
+  assert.match(h.byId.vacResearchReturnHelp.textContent,/Research consent/);
+  back.listeners.click(); researchSignal(h,preview,ready);
+  assert.equal(h.closed,true);
+  assert.equal(h.fetches.length,0);
+  assert.equal(h.navigations.length,0);
+});
+
+test('absent opener offers a private recovery path, never a guessed destination', () => {
+  const {h}=researchHarness(undefined,{opener:'missing'});
+  h.window.VACVaultHandoff.onVerified(FULL);
+  h.byId.vacResearchReturn.listeners.click();
+  assert.match(h.byId.vacResearchReturnHelp.textContent,/Follow one request/);
+  assert.equal(h.fetches.length+h.posted.length+h.navigations.length,0);
+  assert.equal(h.closed,false);
+});
+
+for (const outcome of ['recorded','unconfirmed']) {
+  test('research return leads the disclosure after delivery is '+outcome, async () => {
+    const {h,preview}=researchHarness(), step=reviewResultStep(h);
+    h.window.VACVaultHandoff.onVerified(FULL);
+    offerResearch(h,preview); await settleResearch(h); step.nextFrame();
+    const confirm=h.byId.vacCanonicalResearchConfirm;
+    confirm.listeners.click(); await flush(); await flush();
+    assert.equal(h.byId.vacResearchReturn,undefined,'wait for receipt or delivery timeout');
+    const acknowledge=()=>h.listeners.message.forEach(f=>f({origin:VAULT,source:h.op,
+      data:{type:'vac-vault-handoff-ack',state:preview.nonce,status:'research_accepted'}}));
+    if (outcome==='recorded') acknowledge();
+    else h.timers.find(t=>t.ms===6000).f();
+    const back=h.byId.vacResearchReturn, panel=h.byId.vacVaultHandoff;
+    const nav=h.byId.vacResearchNavigation;
+    assert.ok(panel.children.indexOf(nav)>=0);
+    assert.ok(panel.children.indexOf(nav)<panel.children.indexOf(h.byId.vacCanonicalResearch));
+    assert.ok(nav.children.includes(back));
+    assert.match(back.attrs['aria-describedby'],/vacVaultHandoffMsg/);
+    assert.ok(confirm.disabled && confirm.hidden);
+    back.focus=opts=>{assert.equal(opts.preventScroll,true);step.focused=back;};
+    back.scrollIntoView=opts=>{assert.equal(opts.block,'center');step.scrolled=back;};
+    step.nextFrame();
+    assert.equal(step.focused,back);assert.equal(step.scrolled,back);
+    assert.equal(h.op.focused,false);assert.equal(h.closed,false);
+    if (outcome==='unconfirmed') {
+      assert.match(h.byId.vacVaultHandoffMsg.textContent,/not acknowledged.*Do not approve again/);
+      assert.doesNotMatch(h.byId.vacVaultHandoffMsg.textContent,/recorded acceptance/);
+      assert.equal(panel.attrs['data-tone'],'warn');
+      // A late ACK updates the receipt without interrupting a focused source.
+      h.document.activeElement={id:'readingDetails'};
+      step.focused=null;step.scrolled=null;
+      acknowledge();step.nextFrame();
+      assert.equal(step.focused,null);assert.equal(step.scrolled,null);
+      assert.equal(h.byId.vacResearchReturn,back);
+    }
+    assert.match(h.byId.vacVaultHandoffMsg.textContent,/recorded acceptance/);
+    h.op.focus=()=>{}; // Browser ignores focus. Only a matching return reply may close.
+    confirm.listeners.click();h.byId.vacVaultHandoffResend.listeners.click();
+    back.listeners.click();back.listeners.click();
+    assert.equal(h.closed,false);
+    assert.equal(h.posted.filter(p=>p.m.type==='vac-research-return').length,1);
+    researchSignal(h,preview,'vac-research-return-ready',h.op,VAULT,'0'.repeat(64));
+    assert.equal(h.closed,false);
+    researchSignal(h,preview,'vac-research-return-ready');
+    assert.equal(h.closed,true);
+    assert.equal(h.fetches.length,1);
+    assert.equal(h.posted.filter(p=>p.m.type==='vac-vault-handoff').length,1);
+    assert.equal(h.navigations.length,0);
+  });
+}
