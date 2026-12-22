@@ -1486,6 +1486,53 @@
     return null;
   }
 
+  // The same interaction states apply to both review formats and research.
+  function actionFeedback(button, secondary) {
+    var hover = false, focus = false, pressed = false;
+    button.style.cursor = 'pointer';
+    function paint() {
+      if (button.disabled) return;
+      var active = hover || focus;
+      button.style.background = pressed ? '#b2fff2' : active ? '#54ead0' : secondary ? 'transparent' : '#10B981';
+      button.style.color = secondary && !active && !pressed ? '#32d3bf' : '#07130f';
+      button.style.boxShadow = active ? '0 0 0 3px #111924,0 0 0 5px #79ceff' : 'none';
+      button.style.transform = pressed ? 'translateY(2px)' : 'none';
+    }
+    button.addEventListener('mouseenter', function () { hover = true; paint(); });
+    button.addEventListener('mouseleave', function () { hover = pressed = false; paint(); });
+    button.addEventListener('focus', function () { focus = true; paint(); });
+    button.addEventListener('blur', function () { focus = pressed = false; paint(); });
+    button.addEventListener('pointerdown', function () { pressed = true; paint(); });
+    button.addEventListener('keydown', function (e) {
+      if (e.key === ' ' || e.key === 'Enter') { pressed = true; paint(); }
+    });
+    ['pointerup', 'pointercancel', 'keyup'].forEach(function (name) {
+      button.addEventListener(name, function () { pressed = false; paint(); });
+    });
+  }
+
+  function addReviewAction(box, label) {
+    var confirm = document.createElement('button');
+    confirm.id = 'vacDocumentReviewConfirm'; confirm.type = 'button';
+    confirm.textContent = label;
+    confirm.style.cssText = 'min-height:44px;margin:12px 0;padding:12px 22px;background:#10B981;color:#07130f;border:0;border-radius:12px;font:700 16px system-ui;';
+    actionFeedback(confirm);
+    confirm.addEventListener('click', function () {
+      if (operationConfirmed || sending || acked) return;
+      var fault = liveOperationFault(); if (fault) { refuseLive(fault); return; }
+      operationConfirmed = true;
+      show('info', 'Sending approval to Athena…', false);
+      send();
+    });
+    var feedback = document.createElement('div');
+    feedback.id = 'vacReviewFeedback'; feedback.setAttribute('role', 'status');
+    feedback.style.cssText = 'font:600 16px/1.5 system-ui;color:#edf7ff';
+    box.appendChild(confirm); box.appendChild(feedback);
+    var host = panel(), back = document.getElementById('vacReviewReturn');
+    if (back && host.insertBefore) host.insertBefore(box, back);
+    else host.appendChild(box);
+  }
+
   function renderDocumentPreview() {
     if (!documentReview || !operation) return;
     if (operation.proposal.version === 2) { renderCodeReviewPreview(); return; }
@@ -1515,15 +1562,7 @@
     summary.textContent = 'See exactly what will be shared'; details.appendChild(summary);
     var material = document.createElement('pre'); material.textContent = d.system + '\n\n' + d.prompt;
     material.style.cssText = 'white-space:pre-wrap;overflow-wrap:anywhere;'; details.appendChild(material); box.appendChild(details);
-    var confirm = document.createElement('button'); confirm.id = 'vacDocumentReviewConfirm'; confirm.type = 'button';
-    confirm.textContent = 'Approve one independent review';
-    confirm.style.cssText = 'min-height:44px;margin:12px 0;padding:12px 22px;background:#10B981;color:#07130f;border:0;border-radius:12px;font:700 16px system-ui;';
-    confirm.addEventListener('click', function () {
-      if (operationConfirmed || sending || acked) return;
-      var fault = liveOperationFault(); if (fault) { refuseLive(fault); return; }
-      operationConfirmed = true; confirm.disabled = true; send();
-    });
-    box.appendChild(confirm); panel().appendChild(box);
+    addReviewAction(box, 'Approve one independent review');
     show('info', 'Your identity is verified. Review the document and disclosure, then approve the single independent review.', false);
     watchReviewExpiry();
   }
@@ -1828,19 +1867,7 @@
     detail('Measured CI run, tested tree and selected test cases', JSON.stringify(input.metric, null, 2));
     detail('Complete instructions and source material sent to the reviewer', d.system + '\n\n' + d.prompt);
     detail('Exact consent proposal', operation.proposal_json);
-    var confirm = document.createElement('button'); confirm.id = 'vacDocumentReviewConfirm'; confirm.type = 'button';
-    confirm.textContent = 'Approve one independent code review';
-    confirm.style.cssText = 'min-height:44px;margin:12px 0;padding:12px 22px;background:#10B981;color:#07130f;border:0;border-radius:12px;font:700 16px system-ui;';
-    confirm.addEventListener('click', function () {
-      if (operationConfirmed || sending || acked) return;
-      var fault = liveOperationFault(); if (fault) { refuseLive(fault); return; }
-      operationConfirmed = true; confirm.disabled = true; send();
-    });
-    box.appendChild(confirm); panel().appendChild(box);
-    // Keep the task and its action together. The disclosures stay available
-    // in full. A return link sits below the action, never ahead of consent.
-    var host = panel(), back = document.getElementById('vacReviewReturn');
-    if (back && host.insertBefore) host.insertBefore(box, back);
+    addReviewAction(box, 'Approve one independent code review');
     show('info', 'Identity verified. Read the changes and test evidence below, then choose “Approve one independent code review” to continue.', false);
     watchReviewExpiry();
   }
@@ -2203,20 +2230,13 @@
       if (operationConfirmed || sending || acked || researchDeliveryAttempted) return;
       var fault = liveOperationFault(); if (fault) { refuseLive(fault); return; }
       operationConfirmed = true; confirm.disabled = true;
-      confirm.textContent = 'Sending approval…'; confirm.style.cursor = 'wait';
+      confirm.textContent = 'Sending approval…'; confirm.style.cursor = 'wait'; confirm.style.transform = 'none';
       confirm.style.background = '#85cbff'; confirm.style.boxShadow = 'none';
       timer.textContent = 'Sending your decision to Athena…';
       show('info', 'Sending your decision to Athena…', false);
       send();
     });
-    confirm.style.cursor = 'pointer';
-    function highlight(on) {
-      if (confirm.disabled) return;
-      confirm.style.background = on ? '#54ead0' : '#10B981';
-      confirm.style.boxShadow = on ? '0 0 0 3px #111924,0 0 0 5px #79ceff' : 'none';
-    }
-    ['mouseenter','focus'].forEach(function (name) { confirm.addEventListener(name, function () { highlight(true); }); });
-    ['mouseleave','blur'].forEach(function (name) { confirm.addEventListener(name, function () { highlight(false); }); });
+    actionFeedback(confirm);
     var feedback = document.createElement('div');
     feedback.id = 'vacResearchFeedback'; feedback.setAttribute('role','status');
     feedback.style.cssText = 'font:600 16px/1.5 system-ui;color:#edf7ff';
@@ -2273,9 +2293,10 @@
     check();
   }
 
+  var returnReady;
   function reviewReturn(el) {
     var help = document.createElement('p');
-    help.id = 'vacReviewReturnHelp';
+    help.id = 'vacReviewReturnHelp'; help.setAttribute('role', 'status');
     help.style.cssText = 'margin:8px auto;color:#c9d8e9;font:500 14px/1.45 system-ui;';
     var back = document.createElement('button');
     back.id = 'vacReviewReturn'; back.type = 'button';
@@ -2283,14 +2304,38 @@
     back.setAttribute('aria-describedby', help.id);
     back.style.cssText = 'min-height:44px;margin:10px auto 0;padding:10px 18px;border-radius:10px;' +
       'border:1px solid #32d3bf;color:#32d3bf;background:transparent;cursor:pointer;font:700 16px system-ui;';
+    actionFeedback(back, true);
     function focusRequest() {
-      // A browser can ignore focus(). Keep the receipt and manual route visible.
-      // Never navigate the opener, build a new URL or send another approval.
       help.textContent = 'If Athena does not appear, switch to the “Review your work” tab.';
       try { if (openerPresent()) { window.opener.focus(); return; } } catch (_e) {}
       help.textContent = 'Open “Follow one request” in your Athena Hub and check the saved review.';
     }
-    back.addEventListener('click', focusRequest);
+    function fallback() {
+      returnReady = null;
+      back.textContent = 'Try returning to Athena again';
+      help.textContent = openerPresent() ?
+        'Switch to the “Review your work” tab. If it is unavailable, open “Follow one request” in Athena.' :
+        'Open “Follow one request” in your Athena Hub and check the saved review.';
+    }
+    back.addEventListener('click', function () {
+      if (back.disabled) return;
+      focusRequest();
+      if (!openerPresent()) { fallback(); return; }
+      if (returnReady) return;
+      back.textContent = 'Returning to Athena…';
+      // Only an explicit return and a reply from the exact originating page
+      // can dismiss this popup. The approval receipt alone cannot close it.
+      var ready = returnReady = function () {
+        returnReady = null;
+        if (!openerPresent()) { fallback(); return; }
+        focusRequest();
+        try { window.close(); } catch (_e) { fallback(); return; }
+        setTimeout(fallback, 500);
+      };
+      try { window.opener.postMessage({type:'vac-document-review-return', state:state}, target.origin); }
+      catch (_e) { fallback(); return; }
+      setTimeout(function () { if (returnReady === ready) fallback(); }, 1500);
+    });
     el.appendChild(back); el.appendChild(help);
     return focusRequest;
   }
@@ -2402,8 +2447,36 @@
       }
       help.textContent = tone === 'error' || tone === 'warn' ?
         'Check your saved request in the “Review your work” tab.' : '';
+      var action = document.getElementById('vacDocumentReviewConfirm');
+      var back = document.getElementById('vacReviewReturn');
+      if (!operationConfirmed && back.disabled) {
+        back.disabled = false;
+        back.style.cursor = 'pointer';
+        back.textContent = 'Return to Athena';
+      }
+      if (operationConfirmed && action) {
+        returnReady = null;
+        var unknown = tone === 'warn' || tone === 'error';
+        var pending = !acked && !unknown;
+        action.disabled = true;
+        action.setAttribute('aria-busy', pending ? 'true' : 'false');
+        action.textContent = acked ? '✓ Approval received' : unknown ? 'Check status in Athena' :
+          delivered ? 'Sent · Waiting for Athena…' : 'Sending approval…';
+        action.style.background = acked ? '#5be6ca' : unknown ? '#ffd082' : '#85cbff';
+        action.style.boxShadow = action.style.transform = 'none';
+        action.style.cursor = pending ? 'wait' : 'default';
+        document.getElementById('vacReviewFeedback').textContent = acked ?
+          'Athena recorded one approval. Return to see the review status.' : text;
+        back.disabled = pending;
+        back.style.cursor = pending ? 'wait' : 'pointer';
+        back.textContent = pending ? 'Waiting for Athena…' : 'Return to Athena';
+      }
       // auth.html activates the results step after calling onVerified.
       var reveal = function () {
+        if (operationConfirmed && action) {
+          if (back.scrollIntoView) back.scrollIntoView({block:'nearest'});
+          return;
+        }
         if (msg.focus) msg.focus({preventScroll:true});
         if (el.scrollIntoView) el.scrollIntoView({block:'start'});
       };
@@ -2556,6 +2629,10 @@
       if (criticReview && m.type === 'vac-critic-review-preview' && m.state === state) {
         if (!sessionToken || !subject) return;
         receiveCriticPreview(m); return;
+      }
+      if (documentReview && m.type === 'vac-document-review-return-ready' && m.state === state) {
+        if (returnReady) returnReady();
+        return;
       }
       if (documentReview && m.type === 'vac-document-review-preview' && m.state === state) {
         if (!sessionToken || !subject) return;

@@ -126,3 +126,119 @@ test('TC-CS-04: pin parity — all ceremony loader pages reference auth.html\'s 
   expect(auth, 'TC-CS-04: vac-vault-handoff.js must be cache-keyed with the same pin')
     .toContain('/vac-vault-handoff.js?v=' + pin);
 });
+
+// TC-CS-05 exercises a real cross-origin popup with the shipped CSS and handoff.
+// The entire context is intercepted before navigation, including the popup's
+// first request. Only the synthetic opener, page, script and receipt exist.
+test('TC-CS-05: one review approval, visible feedback and explicit return', async ({ page, context }) => {
+  const owner = 'https://api.athenapilot.ai/offline-owner';
+  const vac = 'https://vac.example.invalid';
+  const preview = JSON.parse(fs.readFileSync(path.join(__dirname, 'fixtures',
+    'ordinary-code-review-six-checkouts-v2.json'), 'utf8'));
+  const expiry = Date.parse(preview.proposal.rail.expiry);
+  const styles = fs.readFileSync(path.join(ROOT, 'auth.html'), 'utf8').match(/<style>[\s\S]*?<\/style>/)[0];
+  let issues = 0;
+  await context.route('**/*', route => {
+    const request = route.request();
+    const url = new URL(request.url());
+    if (url.href === owner) return route.fulfill({
+      contentType: 'text/html', body: '<button id="open">Open synthetic review</button>'
+    });
+    if (url.origin === vac && url.pathname === '/auth') return route.fulfill({
+      contentType: 'text/html',
+      body: '<!doctype html><meta charset="utf-8">' + styles +
+        '<main class="page"><div class="step-section active" id="step4"></div></main>' +
+        '<script>window.API_BASE=location.origin</script><script src="/vac-vault-handoff.js"></script>'
+    });
+    if (url.href === vac + '/vac-vault-handoff.js') return route.fulfill({
+      contentType: 'application/javascript', path: path.join(ROOT, 'vac-vault-handoff.js')
+    });
+    if (url.href === vac + '/v1/vat/issue' && request.method() === 'POST') {
+      issues++;
+      return route.fulfill({ contentType: 'application/json',
+        body: JSON.stringify({ compact_jwt: 'offline.test.receipt', claims: { exp: expiry / 1000 } }) });
+    }
+    return route.abort();
+  });
+  await page.goto(owner);
+  await page.evaluate(({ vac, preview }) => {
+    const state = preview.nonce;
+    let child;
+    window.handoffs = [];
+    window.returns = 0;
+    window.reply = (type, extra = {}) => child.postMessage({ type, state, ...extra }, vac);
+    window.addEventListener('message', event => {
+      if (event.origin !== vac || event.source !== child || event.data.state !== state) return;
+      const message = event.data;
+      if (message.type === 'vac-document-review-request') window.reply('vac-document-review-preview', { preview });
+      if (message.type === 'vac-vault-handoff') window.handoffs.push(message.assertion);
+      if (message.type === 'vac-document-review-return') window.returns++;
+    });
+    document.querySelector('#open').onclick = () => {
+      child = window.open(vac + '/auth?handoff=document-review&state=' + state, '_blank');
+    };
+  }, { vac, preview });
+
+  const opening = page.waitForEvent('popup');
+  await page.locator('#open').click();
+  const popup = await opening;
+  await popup.waitForLoadState();
+  await popup.evaluate(now => {
+    Date.now = () => now;
+    window.VACVaultHandoff.onVerified({ authenticated: true,
+      session: { auth_level: 'full', email: 'owner@example.invalid', token: 'offline-only' } });
+  }, expiry - 120000);
+
+  const approval = popup.locator('#vacDocumentReviewConfirm');
+  const back = popup.locator('#vacReviewReturn');
+  async function checkHover(button) {
+    await popup.mouse.move(1, 1);
+    await button.scrollIntoViewIfNeeded();
+    const idle = await button.evaluate(el => getComputedStyle(el).backgroundColor);
+    await button.hover();
+    await expect(button).toHaveCSS('cursor', 'pointer');
+    await expect(button).not.toHaveCSS('background-color', idle);
+    return button.evaluate(el => getComputedStyle(el).backgroundColor);
+  }
+  const hovered = await checkHover(approval);
+  await popup.mouse.down();
+  await expect(approval).not.toHaveCSS('background-color', hovered);
+  await popup.mouse.up();
+  await expect(approval).toHaveText(/Sending|Waiting/i);
+  await expect(approval).toHaveAttribute('aria-busy', 'true');
+  await expect(approval).toBeDisabled();
+  await expect(back).toBeDisabled();
+  await expect.poll(() => page.evaluate(() => window.handoffs)).toEqual(['offline.test.receipt']);
+
+  // Neither an early return reply nor acknowledgement alone may close VAC.
+  await page.evaluate(() => {
+    window.reply('vac-document-review-return-ready');
+    window.reply('vac-vault-handoff-ack', { status: 'review_accepted' });
+  });
+  await expect(approval).toHaveText(/Approval received/i);
+  await expect(approval).toHaveAttribute('aria-busy', 'false');
+  await expect(approval).toBeDisabled();
+  await expect(back).toBeEnabled();
+  expect(popup.isClosed()).toBe(false);
+  expect(await page.evaluate(() => window.returns)).toBe(0);
+  await popup.bringToFront();
+  await checkHover(back);
+
+  // Observe delivery of the stale reply before checking that VAC stayed open.
+  await popup.evaluate(() => {
+    window.addEventListener('message', event => {
+      if (event.data.type === 'vac-document-review-return-ready') window.seenReply = event.data.state;
+    });
+  });
+  await back.click();
+  await expect.poll(() => page.evaluate(() => window.returns), { intervals: [25, 50] }).toBe(1);
+  const stale = '0'.repeat(64);
+  await page.evaluate(state => window.reply('vac-document-review-return-ready', { state }), stale);
+  await popup.waitForFunction(state => window.seenReply === state, stale, { polling: 20 });
+  expect(popup.isClosed()).toBe(false);
+  const closing = popup.waitForEvent('close', { timeout: 3000 });
+  await page.evaluate(() => window.reply('vac-document-review-return-ready'));
+  await closing;
+  expect(await page.evaluate(() => window.handoffs)).toEqual(['offline.test.receipt']);
+  expect(issues).toBe(1);
+});
