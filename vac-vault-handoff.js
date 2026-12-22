@@ -161,9 +161,13 @@
   var operationConfirmed = false;
   var replacementDeliveryAttempted = false;
   var researchDeliveryAttempted = false;
+  // A preview can expire during biometrics, before the first disclosure.
+  // This tab is bound to one nonce for its lifetime. Never accept a new one.
+  var researchPreviewExpired = false;
 
   function serviceSessionChanged() {
     if (!reviewedHandoff) return;
+    if (canonicalResearch) removeResearchReturn();
     operationGeneration++;
     operationConfirmed = false;
     operation = null;
@@ -2144,48 +2148,50 @@
     return Promise.all(checks.map(function (check) { return researchHash(check[0]).then(function (sha) { return sha === check[1]; }); }))
       .then(function (values) { return values.every(Boolean); });
   }
-  function researchReturn() {
-    if (document.getElementById('vacResearchReturn')) return;
-    var item = operation && operation.proposal && operation.proposal.item_id;
-    var label = item ? 'L0 #' + item : 'your original request';
-    var help = document.createElement('p');
-    help.id = 'vacResearchReturnHelp';
-    help.style.cssText = 'margin:8px auto 0;max-width:56ch;color:#c9d8e9;font:500 15px/1.45 system-ui';
-    var fallback = 'In your private Athena Hub, open “Follow one request” and check ' + label + '.';
-    help.textContent = 'This tab stays open. If Athena doesn’t appear, switch to the “Research consent” tab. ' + fallback;
-    var back = document.createElement('button');
-    back.type = 'button'; back.id = 'vacResearchReturn';
-    back.textContent = 'Return to Athena' + (item ? ' · ' + label : '');
-    back.setAttribute('aria-describedby', help.id);
-    back.style.cssText = 'margin:14px auto 0;min-height:44px;padding:12px 20px;background:#32d3bf;color:#07131a;border:0;border-radius:12px;font:700 16px system-ui;cursor:pointer';
-    back.addEventListener('click', function () {
-      // focus() can silently do nothing. Keep the acknowledgement and never
-      // reconstruct the private URL, navigate the opener or submit again.
-      try {
-        if (!openerPresent()) { help.textContent = 'The original tab is unavailable. ' + fallback; return; }
-        help.textContent = 'Still here? Switch to the “Research consent” tab. ' + fallback;
-        window.opener.focus();
-      } catch (e) {
-        help.textContent = 'Switch to the “Research consent” tab manually. ' + fallback;
-      }
+  function removeResearchReturn() {
+    returnReady = null;
+    ['vacResearchReturn', 'vacResearchReturnHelp'].forEach(function (id) {
+      var node = document.getElementById(id);
+      if (node) node.remove();
     });
+  }
+  function researchReturn() {
     var el = panel();
-    el.style.maxHeight = '95dvh';
-    el.style.boxSizing = 'border-box';
-    el.style.overflowY = 'auto';
-    el.appendChild(back);
-    el.appendChild(help);
-    if (help.scrollIntoView) help.scrollIntoView({block:'nearest'});
+    if (!document.getElementById('vacResearchReturn')) {
+      reviewReturn(document.getElementById('vacResearchNavigation'));
+    }
+    if (!document.getElementById('step4')) {
+      el.style.maxHeight = '95dvh';
+      el.style.boxSizing = 'border-box';
+      el.style.overflowY = 'auto';
+    }
+    if (!operationConfirmed) return;
+    // After a decision the next action belongs above the long disclosure.
+    // Never move focus out of a source the owner has started reading.
+    var back = document.getElementById('vacResearchReturn');
+    var revealReturn = function () {
+      if (!back || document.getElementById('vacResearchReturn') !== back || returnReady || document.hidden) return;
+      var active = document.activeElement;
+      if (active && active !== document.body && active !== back &&
+          active.id !== 'vacCanonicalResearchConfirm' && active.id !== 'vacVaultHandoffMsg') return;
+      if (back.focus) back.focus({preventScroll:true});
+      if (back.scrollIntoView) back.scrollIntoView({block:'center'});
+    };
+    if (window.requestAnimationFrame) window.requestAnimationFrame(revealReturn); else revealReturn();
   }
   function researchExpired() {
+    researchPreviewExpired = true;
     clearTimeout(ackTimer);
     var box = document.getElementById('vacCanonicalResearch');
     if (box) box.remove();
-    show('warn', 'Research preview expired. Return to Athena and choose Prepare research preview on this same request. Your packet is saved.', false);
+    show('warn', researchDeliveryAttempted ?
+      'Research preview expired after submission. Receipt unconfirmed. Check the existing request in Athena. Do not approve again.' :
+      'Research preview expired. Return to Athena and choose Prepare research preview on this same request. Your packet is saved.', false);
     researchReturn();
   }
   function renderResearchPreview() {
     if (!canonicalResearch || !operation) return;
+    removeResearchReturn();
     var old = document.getElementById('vacCanonicalResearch'); if (old) old.remove();
     var p = operation.proposal, c = operation.contract, d = operation.disclosure;
     var box = document.createElement('section'); box.id = 'vacCanonicalResearch';
@@ -2256,7 +2262,7 @@
     show('info', 'Your identity is verified. Read the complete disclosure before approving the research calls. Nothing has been queued by this page.', false);
   }
   function receiveResearchPreview(message) {
-    if (!canonicalResearch || !sessionToken || !subject || operation || operationConfirmed || sending || acked || researchDeliveryAttempted ||
+    if (!canonicalResearch || researchPreviewExpired || !sessionToken || !subject || operation || operationConfirmed || sending || acked || researchDeliveryAttempted ||
         message.type !== 'vac-canonical-research-preview' || message.state !== state) return;
     var preview, pn, cn, fault;
     try {
@@ -2294,35 +2300,46 @@
   }
 
   var returnReady;
+  // Both handoffs return only to the originating tab. Never reconstruct a
+  // private URL, reuse an assertion or treat navigation as consent.
   function reviewReturn(el) {
+    var prefix = canonicalResearch ? 'vacResearchReturn' : 'vacReviewReturn';
+    var tab = canonicalResearch ? 'Research consent' : 'Review your work';
+    var item = canonicalResearch && operation && operation.proposal && operation.proposal.item_id;
+    var manual = 'Switch to the “' + tab + '” tab.';
+    var fallbackHelp = 'In your private Athena Hub, open “Follow one request” and check ' +
+      (item ? 'L0 #' + item : 'your saved request') + '.';
     var help = document.createElement('p');
-    help.id = 'vacReviewReturnHelp'; help.setAttribute('role', 'status');
+    help.id = prefix + 'Help'; help.setAttribute('role', 'status');
     help.style.cssText = 'margin:8px auto;color:#c9d8e9;font:500 14px/1.45 system-ui;';
     var back = document.createElement('button');
-    back.id = 'vacReviewReturn'; back.type = 'button';
-    back.textContent = 'Return to Athena';
-    back.setAttribute('aria-describedby', help.id);
+    back.id = prefix; back.type = 'button';
+    var itemLabel = item ? ' · L0 #' + item : '';
+    back.textContent = 'Return to Athena' + itemLabel;
+    back.setAttribute('aria-describedby', (canonicalResearch ? 'vacVaultHandoffMsg ' : '') + help.id);
     back.style.cssText = 'min-height:44px;margin:10px auto 0;padding:10px 18px;border-radius:10px;' +
       'border:1px solid #32d3bf;color:#32d3bf;background:transparent;cursor:pointer;font:700 16px system-ui;';
-    actionFeedback(back, true);
+    if (canonicalResearch) {
+      back.style.background = '#32d3bf'; back.style.color = '#07131a';
+      help.textContent = openerPresent() ? 'If Athena does not appear, switch to the “Research consent” tab.' : fallbackHelp;
+    }
+    actionFeedback(back, !canonicalResearch);
     function focusRequest() {
-      help.textContent = 'If Athena does not appear, switch to the “Review your work” tab.';
+      help.textContent = manual + ' ' + fallbackHelp;
       try { if (openerPresent()) { window.opener.focus(); return; } } catch (_e) {}
-      help.textContent = 'Open “Follow one request” in your Athena Hub and check the saved review.';
+      help.textContent = fallbackHelp;
     }
     function fallback() {
       returnReady = null;
-      back.textContent = 'Try returning to Athena again';
-      help.textContent = openerPresent() ?
-        'Switch to the “Review your work” tab. If it is unavailable, open “Follow one request” in Athena.' :
-        'Open “Follow one request” in your Athena Hub and check the saved review.';
+      back.textContent = 'Try returning to Athena again' + itemLabel;
+      help.textContent = (openerPresent() ? manual + ' ' : '') + fallbackHelp;
     }
     back.addEventListener('click', function () {
-      if (back.disabled) return;
+      if (back.disabled || document.getElementById(prefix) !== back) return;
       focusRequest();
       if (!openerPresent()) { fallback(); return; }
       if (returnReady) return;
-      back.textContent = 'Returning to Athena…';
+      back.textContent = 'Returning to Athena…' + itemLabel;
       // Only an explicit return and a reply from the exact originating page
       // can dismiss this popup. The approval receipt alone cannot close it.
       var ready = returnReady = function () {
@@ -2332,7 +2349,8 @@
         try { window.close(); } catch (_e) { fallback(); return; }
         setTimeout(fallback, 500);
       };
-      try { window.opener.postMessage({type:'vac-document-review-return', state:state}, target.origin); }
+      var type = canonicalResearch ? 'vac-research-return' : 'vac-document-review-return';
+      try { window.opener.postMessage({type:type, state:state}, target.origin); }
       catch (_e) { fallback(); return; }
       setTimeout(function () { if (returnReady === ready) fallback(); }, 1500);
     });
@@ -2361,9 +2379,14 @@
     btn.style.cssText = 'display:none;margin:clamp(10px,2.5vw,14px) auto 0;min-height:44px;' +
       'padding:12px 22px;border-radius:12px;border:1px solid #10B981;background:transparent;' +
       'color:#10B981;font:700 clamp(15px,3.8vw,16px) -apple-system,system-ui,sans-serif;';
-    btn.addEventListener('click', function () { send(); });
+    btn.addEventListener('click', function () { if (!canonicalResearch) send(); });
     el.appendChild(msg);
     el.appendChild(btn);
+    if (canonicalResearch) {
+      var navigation = document.createElement('div');
+      navigation.id = 'vacResearchNavigation';
+      el.appendChild(navigation);
+    }
     if (reviewAfterHandoff) {
       var actions = document.createElement('div');
       actions.id = 'vacVaultHandoffActions';
@@ -2409,24 +2432,24 @@
       actions.appendChild(review);
       el.appendChild(actions);
     }
-    var success = (reviewAfterHandoff || documentReview) && document.getElementById('step4');
-    if (documentReview) {
+    var success = (reviewAfterHandoff || documentReview || canonicalResearch) && document.getElementById('step4');
+    if (documentReview || canonicalResearch) {
       // Announce the status alone. The disclosure contains the complete source.
       el.setAttribute('role', 'region');
-      el.setAttribute('aria-label', 'Athena independent review');
+      el.setAttribute('aria-label', canonicalResearch ? 'Athena research' : 'Athena independent review');
       el.setAttribute('aria-live', 'off');
       msg.setAttribute('role', 'status'); msg.setAttribute('aria-live', 'polite');
       msg.setAttribute('tabindex', '-1');
-      focusReviewRequest = reviewReturn(el);
+      if (documentReview) focusReviewRequest = reviewReturn(el);
     }
-    if (reviewAfterHandoff || (documentReview && success)) {
+    if (reviewAfterHandoff || ((documentReview || canonicalResearch) && success)) {
       // The result belongs to the originating task, ahead of general VAC material.
       // Normal flow prevents the controls covering results at zoom or on mobile.
       el.style.cssText = 'position:relative;margin:16px 0;padding:20px;border:2px solid #10B981;' +
         'border-radius:14px;background:#0D0F17;color:#E8EDF5;text-align:center;' +
         'font:600 17px/1.45 -apple-system,system-ui,sans-serif;scroll-margin-top:16px;';
     }
-    if (documentReview) el.style.overflowWrap = 'anywhere';
+    if (documentReview || canonicalResearch) el.style.overflowWrap = 'anywhere';
     if (success) success.insertBefore(el, success.firstChild);
     else document.body.appendChild(el);
     return el;
@@ -2483,6 +2506,15 @@
       if (window.requestAnimationFrame) window.requestAnimationFrame(reveal); else reveal();
       if (acked && tone === 'ok') focusReviewRequest();
     }
+    if (canonicalResearch && !operationConfirmed && document.getElementById('step4')) {
+      var status = document.getElementById('vacVaultHandoffMsg');
+      var revealResearch = function () {
+        if (operationConfirmed) return;
+        if (status.focus) status.focus({preventScroll:true});
+        if (el.scrollIntoView) el.scrollIntoView({block:'start'});
+      };
+      if (window.requestAnimationFrame) window.requestAnimationFrame(revealResearch); else revealResearch();
+    }
     if (canonicalResearch && operationConfirmed) {
       var button = document.getElementById('vacCanonicalResearchConfirm');
       var feedback = document.getElementById('vacResearchFeedback');
@@ -2491,14 +2523,15 @@
         var label = acked ? '✓ Research approval received' : uncertain ? 'Check status in Athena' :
           delivered ? 'Sent · Waiting for Athena…' : 'Sending approval…';
         button.disabled = true;
+        button.hidden = acked || uncertain;
         button.textContent = label;
         button.style.background = acked ? '#5be6ca' : uncertain ? '#ffd082' : '#85cbff';
         button.style.cursor = acked || uncertain ? 'default' : 'wait';
         document.getElementById('vacResearchTimer').textContent = label;
         feedback.textContent = acked ? 'Research only. Execution still needs your approval.' :
-          uncertain ? 'Receipt unconfirmed. Check the original request before trying again.' : label;
+          uncertain ? 'Receipt unconfirmed. Check the original request in Athena. Do not approve again.' : label;
         if (acked || uncertain) researchReturn();
-        if (button.scrollIntoView) button.scrollIntoView({block:'nearest'});
+        else if (button.scrollIntoView) button.scrollIntoView({block:'nearest'});
       }
     }
     document.getElementById('vacVaultHandoffResend').style.display = withResend ? 'block' : 'none';
@@ -2575,7 +2608,7 @@
     ackTimer = setTimeout(function () {
       if (!acked) {
         show('warn', canonicalResearch ?
-          'Athena has not acknowledged your approval yet. Return to Athena to check this request before taking any further action.' : replacement ?
+          'Athena has not acknowledged your approval yet. Check the existing request in Athena. Do not approve again.' : replacement ?
           'Replacement outcome UNKNOWN: Athena has not acknowledged here. TWO ADDITIONAL paid calls may already have started. Do NOT retry or repeat VAC; check Athena’s exact job receipt. Prior timed-out calls may be charged.' :
           documentReview ? 'Athena has not confirmed receipt yet. Return to Athena to check the existing review before taking any further action.' :
           destination + ' has not confirmed yet. Switch back to it; if it is still waiting, ' +
@@ -2630,7 +2663,8 @@
         if (!sessionToken || !subject) return;
         receiveCriticPreview(m); return;
       }
-      if (documentReview && m.type === 'vac-document-review-return-ready' && m.state === state) {
+      if (m.state === state && ((documentReview && m.type === 'vac-document-review-return-ready') ||
+          (canonicalResearch && m.type === 'vac-research-return-ready'))) {
         if (returnReady) returnReady();
         return;
       }
@@ -2646,8 +2680,12 @@
         if (!sessionToken || !subject) return;
         receiveResearchPreview(m); return;
       }
-      if (canonicalResearch && m.type === 'vac-research-expired' && m.state === state && !acked && operation) {
-        operationGeneration++; operation = null; assertion = null; sessionToken = null;
+      if (canonicalResearch && m.type === 'vac-research-expired' && m.state === state && !acked) {
+        researchPreviewExpired = true;
+        // Do not interrupt a camera check. Report expiry on the verified page,
+        // even if the opener has since discarded the expired preview.
+        if (!sessionToken || !subject) return;
+        operationGeneration++; operation = null; operationJson = null; assertion = null; sessionToken = null;
         researchExpired(); return;
       }
       if (m.type !== ACK || m.state !== state) return;
@@ -2746,11 +2784,16 @@
       sessionToken = token;
       subject = emailKey;
       if (reviewedHandoff) {
+        if (canonicalResearch && researchPreviewExpired) {
+          sessionToken = null;
+          researchExpired(); return;
+        }
         show('info', canonicalResearch ?
-          'Identity verified. Waiting for Athena’s exact research proposal and complete disclosure; no research calls have been authorised.' : documentReview ?
+          'Identity verified. Waiting for your research preview. If it doesn’t appear, return to Athena and choose “Prepare research preview” on the same request. No calls have been authorised.' : documentReview ?
           'Identity verified. Waiting for Athena’s exact document-review proposal; no review has been authorised.' : criticReview ?
           'Identity verified. Waiting for Athena’s exact external-critic policy. No model or Flux design task has been authorised.' :
           'Identity verified. Waiting for the exact operation from Athena; nothing has been authorised yet.', false);
+        if (canonicalResearch) researchReturn();
         requestOperation();
         if (canonicalResearch) renderResearchPreview(); else if (documentReview) renderDocumentPreview(); else if (criticReview) renderCriticPreview(); else renderOperation();
         return;
