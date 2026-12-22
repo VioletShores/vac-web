@@ -76,6 +76,14 @@ h1{font-size:19px;color:var(--text);font-weight:700;letter-spacing:-0.3px;margin
 .candidate-reason{width:100%;color:var(--text-quiet);font-size:11px;}
 
 .note{font-family:var(--mono);font-size:11px;color:var(--text-quiet);line-height:1.6;margin-top:16px;}
+.owner-merge .scope-list .v{min-width:0;overflow-wrap:anywhere}
+.owner-merge .scope-list .k{color:var(--text-dim)}
+.owner-merge .btn{display:block;text-align:center;text-decoration:none;min-height:48px}
+.owner-merge .btn:not(:disabled):hover,.owner-merge .btn:focus-visible{background:#FFE192;outline:3px solid #8CC9FF;outline-offset:3px}
+.owner-merge .btn:not(:disabled):active{background:#FFF0C2;transform:translateY(2px)}
+.owner-merge .btn[aria-busy=true]{opacity:1;background:#93C5FD;cursor:wait}
+.owner-merge [role=status]{margin:16px 0 0;color:var(--text);overflow-wrap:anywhere}
+.owner-merge [hidden]{display:none}
 </style>
 </head>
 <body>
@@ -101,7 +109,8 @@ h1{font-size:19px;color:var(--text);font-weight:700;letter-spacing:-0.3px;margin
 'use strict';
 var API_BASE = 'https://vac-system-production.up.railway.app';
 var ATHENA_API = 'https://api.athenapilot.ai';
-var RETURN_PATH = '/grant';
+var OWNER_REVIEW = window.location.pathname === '/grant' && window.location.search === '?review=4049';
+var RETURN_PATH = OWNER_REVIEW ? '/grant?review=4049' : '/grant';
 var REPO_RESOURCE = 'repo:VioletShores/athena';
 
 var stageEl = document.getElementById('stage');
@@ -576,6 +585,193 @@ function renderGrantError(message) {
   setExplain('The grant request to /v1/mac/authorizations/by-vat failed — no merge authority was created.');
 }
 
+// One explicit owner release. No candidate, scope or return address is taken
+// from the query string. Athena checks the owner and the current revision again.
+var OWNER_SCOPE = Object.freeze({
+  repo: 'VioletShores/athena', task: 4049, pr: 2323,
+  name: 'task-m2-de30cb-fix-link-preservation-in-backendwaformat',
+  sha: '7484a66e2eab99b0c8511c9b3e4c12c05793571d',
+  base: '4a8036064ce2db0a5bb7c22b5cc0baaaaf5c775a',
+  release: 'owner-only:1227:2323:4049'
+});
+
+function ownerCandidateReady(data) {
+  var s = OWNER_SCOPE;
+  var row = data && Array.isArray(data.candidates) && data.candidates.length === 1 && data.candidates[0];
+  return !!row && data.repo === s.repo && data.stale === false &&
+    row.name === s.name && row.sha === s.sha && row.pr === s.pr && row.ready === true &&
+    row.repo === s.repo && row.task_id === s.task && row.conditions === s.release &&
+    row.base === 'main' && row.base_sha === s.base && row.mergeable === true &&
+    gatesStatus(row.gates) === 'passed' && row.gates.receipt_id === 2664;
+}
+
+function ownerRootMatches(result, user) {
+  var claims = result && result.claims;
+  var ctx = claims && claims.vac_context;
+  var auth = ctx && ctx.vac_authorisation;
+  var scope = claims && claims.vac_scope;
+  return !!auth && isServerAttestedFull(auth, claims.vac_assurance_level) &&
+    claims.vac_assurance_level === 'L3' && auth.assurance_basis === 'session:full' &&
+    typeof auth.authorised_email === 'string' && auth.authorised_email.trim().toLowerCase() === user.email.trim().toLowerCase() &&
+    auth.handoff == null && claims.aud === 'vacprotocol.org' && claims.sub === 'agent:athena-merge-lane' &&
+    claims.vac_delegation_depth === 0 && claims.vac_parent_jti == null && claims.vac_max_depth === 0 &&
+    ctx.surface === 'grant' && ctx.purpose === 'athena permit v1 merge scope' && ctx.release === OWNER_SCOPE.release &&
+    scope && Array.isArray(scope.actions) && scope.actions.length === 1 && scope.actions[0] === 'merge' &&
+    Array.isArray(scope.resources) && scope.resources.length === 1 && scope.resources[0] === REPO_RESOURCE &&
+    Array.isArray(scope.exclusions) && scope.exclusions.length === 0 && scope.constraints &&
+    typeof scope.constraints === 'object' && !Array.isArray(scope.constraints) && !Object.keys(scope.constraints).length &&
+    typeof claims.jti === 'string' && !!claims.jti && result.jti === claims.jti &&
+    Number.isSafeInteger(claims.exp) && Number.isSafeInteger(claims.iat) && claims.exp > claims.iat &&
+    claims.exp - claims.iat <= 1800 && claims.iat * 1000 <= Date.now() && claims.exp * 1000 > Date.now() &&
+    typeof result.compact_jwt === 'string' && !!result.compact_jwt;
+}
+
+function ownerPermitMatches(data, rootExpiry, rootId) {
+  var p = data && data.permit, s = OWNER_SCOPE;
+  var branch = p && Array.isArray(p.branches) && p.branches.length === 1 && p.branches[0];
+  var expiry = p && Date.parse(p.expires_at);
+  return !!branch && Number.isSafeInteger(p.id) && p.id > 0 && expiry > Date.now() && expiry <= rootExpiry &&
+    isHumanRootedAuthority(permitResultFields(data).authorityClass) &&
+    (p.authority_class === undefined || isHumanRootedAuthority(p.authority_class)) &&
+    p.status === 'active' && p.vat_jti === rootId && p.required_assurance === 'L3' &&
+    p.task_id === s.task && p.scope === 'merge' && p.conditions === s.release && p.repo === s.repo &&
+    branch.name === s.name && branch.sha === s.sha;
+}
+
+function ownerReturnLink(link, help) {
+  var parent = window.opener, waiting = false;
+  if (!parent || parent.closed) return; // Same-tab return uses Athena's existing review session.
+  function fallback() {
+    waiting = false;
+    link.textContent = 'Try returning to Athena again';
+    help.textContent = 'Switch to your original “Follow one request” tab to check task #4049.';
+  }
+  window.addEventListener('message', function (event) {
+    var reply = event.data;
+    if (!waiting || event.origin !== ATHENA_API || event.source !== parent || !reply ||
+        reply.type !== 'vac-owner-merge-return-ready' || reply.task_id !== OWNER_SCOPE.task) return;
+    waiting = false;
+    try { parent.focus(); } catch (_) {}
+    try { window.close(); } catch (_) {}
+    setTimeout(fallback, 500);
+  });
+  link.addEventListener('click', function (event) {
+    event.preventDefault();
+    if (waiting || link.hidden) return;
+    if (parent.closed) { fallback(); return; }
+    waiting = true;
+    link.textContent = 'Returning to Athena…';
+    try { parent.focus(); } catch (_) {}
+    try {
+      parent.postMessage({type:'vac-owner-merge-return',task_id:OWNER_SCOPE.task}, ATHENA_API);
+    } catch (_) { fallback(); return; }
+    setTimeout(function () { if (waiting) fallback(); }, 1500);
+  });
+}
+
+async function ownerRequest(url, body) {
+  var options = {cache:'no-store', redirect:'error', credentials:'omit', referrerPolicy:'no-referrer',
+    signal:AbortSignal.timeout(30000)};
+  if (body) {
+    options.method = 'POST';
+    options.headers = {'Content-Type':'application/json'};
+    options.body = JSON.stringify(body);
+  }
+  var response = await fetch(url, options);
+  if (!response.ok) throw new Error('Owner request unconfirmed');
+  return response.json();
+}
+
+async function renderOwnerMerge(user) {
+  var s = OWNER_SCOPE;
+  document.getElementById('pageTitle').textContent = 'One merge for the owner-only service';
+  setExplain('');
+  stageEl.innerHTML =
+    '<section class="card owner-merge"><h2>Athena · PR #2323</h2>' +
+    '<p class="p">Preserve WhatsApp links when formatting text. This decision covers only the revision below for packet #1227, task #4049. It grants no other merge or deployment authority.</p>' +
+    '<ul class="scope-list"><li><span class="k">Repository</span><span class="v">' + s.repo + '</span></li>' +
+    '<li><span class="k">Branch</span><span class="v">' + s.name + '</span></li>' +
+    '<li><span class="k">Revision</span><span class="v">' + s.sha + '</span></li></ul>' +
+    '<p class="p">First prepare a 30-minute, non-delegable VAC credential. Only the separate approval below can grant the merge.</p>' +
+    '<button type="button" class="btn btn-gold" id="ownerMint" disabled>Prepare VAC credential</button>' +
+    '<p role="status" id="ownerStatus">Checking the reviewed revision with Athena…</p>' +
+    '<button type="button" class="btn btn-gold" id="ownerGrant" hidden disabled>Approve one merge for #2323</button>' +
+    '<a id="ownerReturn" class="btn btn-gold" rel="noreferrer noopener" href="' + ATHENA_API + '/document-review/4049" hidden>Return to Athena</a>' +
+    '<p id="ownerReturnHelp" role="status"></p></section>';
+  var mint = document.getElementById('ownerMint'), grant = document.getElementById('ownerGrant');
+  var status = document.getElementById('ownerStatus'), back = document.getElementById('ownerReturn');
+  ownerReturnLink(back, document.getElementById('ownerReturnHelp'));
+  var root = null;
+  function pending(button, label) {
+    button.disabled = true;
+    button.setAttribute('aria-busy','true');
+    button.textContent = label;
+    status.textContent = label;
+  }
+  try {
+    var candidates = await ownerRequest(ATHENA_API + '/v1/mac/merge-candidates?repo=VioletShores%2Fathena&review=4049');
+    if (!ownerCandidateReady(candidates)) throw new Error('Revision unavailable');
+  } catch (_) {
+    status.textContent = 'Athena could not confirm that this revision is ready. No merge was requested.';
+    back.hidden = false;
+    return;
+  }
+  status.textContent = 'Revision confirmed. No merge has been approved.';
+  mint.disabled = false;
+  mint.addEventListener('click', async function () {
+    if (mint.disabled) return;
+    pending(mint,'Preparing your VAC credential…');
+    try {
+      var session = VAC.getToken();
+      if (!session) { renderGate(false); return; }
+      var request = buildIssueBody(user, session);
+      request.context.release = s.release;
+      request.max_depth = 0;
+      request.expiry_seconds = 1800;
+      var issued = await ownerRequest(API_BASE + '/v1/vat/issue', request);
+      if (!ownerRootMatches(issued, user)) throw new Error('Unconfirmed credential');
+      root = {value:issued.compact_jwt, expires:issued.claims.exp * 1000, id:issued.jti};
+      mint.textContent = '✓ VAC credential ready';
+      status.textContent = 'Review the revision above. You can now approve one merge for PR #2323.';
+      grant.hidden = false;
+      grant.disabled = false;
+    } catch (_) {
+      mint.textContent = 'Credential unconfirmed';
+      status.textContent = 'VAC could not confirm the credential. No merge approval was sent.';
+      back.hidden = false;
+    } finally { mint.setAttribute('aria-busy','false'); }
+  });
+  grant.addEventListener('click', async function () {
+    if (grant.disabled || !root) return;
+    if (Date.now() >= root.expires) {
+      root = null;
+      grant.disabled = true;
+      status.textContent = 'The credential expired. No approval was sent. Reopen the request in Athena.';
+      back.hidden = false;
+      return;
+    }
+    pending(grant,'Sending your approval to Athena…');
+    var expiry = root.expires, rootId = root.id;
+    var body = buildGrantBody(user, root.value, [{name:s.name, sha:s.sha}], new Date().toISOString());
+    body.task_id = s.task;
+    body.conditions = s.release;
+    root = null;
+    try {
+      var result = await ownerRequest(ATHENA_API + '/v1/mac/authorizations/by-vat?review=4049', body);
+      if (!ownerPermitMatches(result, expiry, rootId)) throw new Error('Permit unconfirmed');
+      grant.textContent = '✓ Approval received';
+      status.textContent = 'Athena recorded permit #' + result.permit.id + ' for PR #2323. It expires ' +
+        new Date(result.permit.expires_at).toLocaleString() + '. Return to Athena to follow the merge and delivery.';
+    } catch (_) {
+      grant.textContent = 'Receipt unconfirmed';
+      status.textContent = 'Athena may already have your approval. Check the saved request before doing anything else.';
+    } finally {
+      grant.setAttribute('aria-busy','false');
+      back.hidden = false;
+    }
+  });
+}
+
 function escapeHtml(s) {
   return String(s).replace(/[&<>"']/g, function (c) {
     return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
@@ -633,6 +829,11 @@ function mintToken(user) {
 // ============================================================
 
 function checkSessionAndRender() {
+  // Never drop an ambiguous owner link into the fleet's preselected list.
+  if (!OWNER_REVIEW && new URLSearchParams(window.location.search).getAll('review').includes('4049')) {
+    stageEl.innerHTML = '<div role="status" class="err-box">Reopen task #4049 from Follow one request in Athena. This link does not identify one approval.</div>';
+    return;
+  }
   stageEl.innerHTML = '<div class="p">Checking your VAC session…</div>';
   var prior = priorAuthoritySnapshot(localStorage);
   var narration = expiryNarration(prior, Date.now());
@@ -654,6 +855,7 @@ function checkSessionAndRender() {
     var user = VAC.getUser();
     if (!ok || !user || !user.email) { renderGate(false, narration); return; }
     if (user.auth_level !== 'full') { renderGate(true); return; }
+    if (OWNER_REVIEW) return renderOwnerMerge(user);
     renderMintCard(user);
   }).catch(function () {
     renderGate(false, narration);
