@@ -179,14 +179,15 @@ function copyFixture() {
   v.disclosure.system+=' Review the original work and exclude the test fixtures.';
   return bindCodeFixture(v);
 }
-function copyHarnessOptions() {
-  const v=copyFixture(),i=v.proposal.input,b=i.binding,m=i.metric;
+function copyHarnessOptions(v=copyFixture(), query=false) {
+  const i=v.proposal.input,b=i.binding,m=i.metric;
   const pin=crypto.createHash('sha256').update(codeFixtureJSON({
     packet_id:b.packet_id,packet_ref:b.packet_ref,task_id:b.task_id,work_sha:b.work_sha,work_tree_sha:i.work_tree_sha,
     run_id:m.run_id,run_attempt:m.run_attempt,event:m.event,verification_copy:m.verification_copy,
     test_files:i.primary_metric.ci_tests.test_files,plan_scope:i.review_context.plan_scope,
     earlier_objections:i.review_context.earlier_objections,system:v.disclosure.system
   })).digest('hex');
+  if(query) return {source:SRC.replace(/var QUERY_COPY_PIN = [^;]+;/,"var QUERY_COPY_PIN = '"+pin+"';")};
   return {source:SRC.replace(/var COPY_PIN = '[a-f0-9]{64}'/,"var COPY_PIN = '"+pin+"'")};
 }
 test('the production copy digest rejects synthetic work even with fresh proposal hashes',async()=>{
@@ -207,6 +208,44 @@ test('code review v2 discloses the pinned verification copy before one deliberat
 });
 
 const copyMismatch='vac_projection_digest_mismatch';
+function queryCopyFixture() {
+  const v=copyFixture(), i=v.proposal.input;
+  i.binding.packet_id=1229;
+  i.binding.task_id=i.metric.verification_copy.task_id=v.proposal.rail.task_id=4567;
+  i.binding.packet_ref=v.proposal.selection.packet_id='M2-0000000000000-0000';
+  i.review_context.earlier_objections=['Check final underscores in query values.'];
+  return bindCodeFixture(v);
+}
+test('query copy verifies only its own projection and discloses both trees and every test-only file',async()=>{
+  const v=queryCopyFixture(), opt=copyHarnessOptions(v,true);
+  await codeRefusal(v,copyMismatch);
+  await codeRefusal(v,copyMismatch,copyHarnessOptions(v,false));
+  const {h}=codeHarness(v,opt);h.window.VACVaultHandoff.onVerified(FULL);
+  offerCode(h,v);await settleCode(h);
+  const text=allText(h.byId.vacDocumentReview),proof=v.proposal.input.metric.verification_copy;
+  assert.ok(h.byId.vacDocumentReviewConfirm);
+  assert.equal(h.fetches.length,0);
+  assert.ok(text.includes(proof.work_sha)&&text.includes(proof.tested_sha)&&text.includes(proof.tested_tree_sha));
+  assert.match(text,/excluded from delivery/);assert.match(text,/Check final underscores/);
+  for(const file of Object.keys(proof.fixture_changes))assert.ok(text.includes(file));
+  h.byId.vacDocumentReviewConfirm.listeners.click();await flush();await flush();
+  assert.equal(h.fetches.length,1);assert.equal(h.fetches[0].body.handoff.nonce,v.nonce);
+  assert.deepEqual(h.fetches[0].body.actions,['critic_review']);
+});
+test('query copy refuses substitutions even after the preview is rehashed',async()=>{
+  const opt=copyHarnessOptions(queryCopyFixture(),true);
+  for(const change of [
+    (i,m)=>i.binding.packet_id=1227,
+    (i,m)=>m.run_id++, (i,m)=>i.review_context.earlier_objections=['unrelated'],
+    (i,m)=>m.verification_copy.fixture_changes['fixtures/package-lock.json'].after='2'.repeat(40),
+    (i,m)=>m.verification_copy.fixture_changes['fixtures/package.json'].before='3'.repeat(40),
+    (i,m)=>m.verification_copy.fixture_changes['.github/workflows/test.yml'].before='4'.repeat(40)
+  ]){
+    const v=queryCopyFixture(), i=v.proposal.input;
+    change(i,i.metric);await codeRefusal(bindCodeFixture(v),copyMismatch,opt);
+  }
+});
+
 for(const [name,change,expected] of [
   ['actor',v=>v.proposal.actor.email='other@example.invalid','actor_subject_mismatch'],
   ['task',(v,i,m)=>m.verification_copy.task_id=i.binding.task_id=v.proposal.rail.task_id=99,copyMismatch],

@@ -627,7 +627,7 @@ const single = {
     sha: '7484a66e2eab99b0c8511c9b3e4c12c05793571d'
 };
 const waitForPage = () => new Promise(resolve => setImmediate(resolve));
-async function scopedPage({pathname='/grant',search='?review=4049',level='full',edit=()=>{},lost=false,opener=null}={}) {
+async function scopedPage({pathname='/grant',search='?review=4049',level='full',edit=()=>{},lost=false,opener=null,source=src}={}) {
     const calls = [], ui = {};
     const location = {pathname,search};
     const events = {}, timers = [];
@@ -665,7 +665,7 @@ async function scopedPage({pathname='/grant',search='?review=4049',level='full',
         const payload = url.includes('merge-candidates') ? candidate : url.includes('vat/issue') ? issue : receipt;
         return {ok:true,json:async()=>payload};
     };
-    new Function('window','document','VAC','localStorage','fetch','setTimeout',src)(
+    new Function('window','document','VAC','localStorage','fetch','setTimeout',source)(
         popup,document,VAC,localStorage,fetch,fn=>timers.push(fn));
     await waitForPage();
     return {ui,location,calls,popup,events,timers,classes};
@@ -767,6 +767,71 @@ test('owner release requires separate mint and grant clicks for exactly one revi
     assert.doesNotMatch(JSON.stringify(ui),/offline-session|offline\.credential\.only/);
     assert.match(html,/\.owner-merge .*:hover/);
     assert.match(html,/\.owner-merge .*:active/);
+});
+
+// The production coordinates are fixed at publication. Substitute only this
+// synthetic release in the in-memory test page, never in the shipped source.
+const queryRelease={packet:1229,task:4567,pr:3456,receipt:8765,repo:single.repo,
+    name:'query-test',sha:'a'.repeat(40),base:'b'.repeat(40),release:'owner-only:1229:3456:4567'};
+function queryPage(options={},change=()=>{}){
+    const q=queryRelease;
+    const source=src.replace(/var QUERY_RELEASE = [^;]+;/,
+        'var QUERY_RELEASE = Object.freeze('+JSON.stringify(q)+');');
+    return scopedPage({source,search:'?review='+q.task,...options,edit:({candidate,issue,receipt})=>{
+        Object.assign(candidate.candidates[0],{name:q.name,sha:q.sha,task_id:q.task,pr:q.pr,
+            base_sha:q.base,conditions:q.release,gates:{status:'passed',receipt_id:q.receipt}});
+        issue.claims.vac_context.release=q.release;
+        Object.assign(receipt.permit,{task_id:q.task,conditions:q.release,branches:[{name:q.name,sha:q.sha}]});
+        change(candidate.candidates[0],issue,receipt.permit);
+    }});
+}
+test('the reviewed query task never falls back to a broad grant while its PR is pending',async()=>{
+    const source=src.replace(/var QUERY_TASK = [^;]+;/,'var QUERY_TASK = 4567;')
+        .replace(/var QUERY_RELEASE = [^;]+;/,'var QUERY_RELEASE = null;');
+    const {ui,calls}=await scopedPage({source,search:'?review=4567'});
+    assert.equal(calls.length,0);assert.equal(ui.mintBtn,undefined);
+    assert.equal(ui.ownerMint,undefined);assert.match(ui.stage.innerHTML,/Reopen task #4567/);
+});
+test('one new owner-only release returns to the matched task and grants exactly its original work',async()=>{
+    const gated=await queryPage({level:'quick'});
+    assert.equal(gated.calls.length,0);gated.ui.startCeremonyBtn.click();
+    assert.equal(gated.location.href,'/auth?return=%2Fgrant%3Freview%3D4567');
+    const posted=[],opener={closed:false,focus(){},postMessage:(m,o)=>posted.push([m,o])};
+    const {ui,classes,calls,popup,events}=await queryPage({opener});
+    assert.ok(classes.has('owner-review'));assert.equal(ui.pageTitle.textContent,'Review merge #3456');
+    assert.equal(ui.packetLabel.textContent,'Athena · Packet #1229');
+    assert.match(ui.stage.innerHTML,/Preserve final underscores in link query values/);
+    assert.ok(ui.stage.innerHTML.includes(queryRelease.base));
+    assert.match(ui.stage.innerHTML,/Verification receipt.*#8765/);
+    assert.match(ui.stage.innerHTML,/document-review\/4567/);
+    assert.doesNotMatch(ui.stage.innerHTML,/4049|2323|1227|candidate-checkbox/);
+    assert.equal(calls.length,1);assert.match(calls[0].url,/merge-candidates.*review=4567$/);
+    await ui.ownerMint.click();assert.equal(calls[1].body.context.release,queryRelease.release);
+    assert.equal(calls[1].body.max_depth,0);assert.equal(calls[1].body.expiry_seconds,1800);
+    await Promise.all([ui.ownerGrant.click(),ui.ownerGrant.click()]);
+    assert.equal(calls.length,3);assert.match(calls[2].url,/by-vat[?]review=4567$/);
+    assert.equal(calls[2].body.task_id,4567);assert.equal(calls[2].body.conditions,queryRelease.release);
+    assert.deepEqual(calls[2].body.branches,[{name:queryRelease.name,sha:queryRelease.sha}]);
+    assert.match(ui.ownerStatus.textContent,/permit #7 for PR #3456/);
+    const origin='https://api.athenapilot.ai';
+    assert.deepEqual(posted,[[{type:'vac-owner-merge-return',task_id:4567},origin]]);
+    const ack={origin,source:opener,data:{type:'vac-owner-merge-return-ready',task_id:4049}};
+    events.message(ack);assert.equal(popup.closed,false);
+    events.message({...ack,data:{...ack.data,task_id:4567}});assert.equal(popup.closed,true);
+});
+test('the query release cannot use an earlier branch, gate, grant or return URL',async()=>{
+    for(const search of ['?review=4567&review=4049','?review=4567&pr=4567','?review=4567&review=4567']){
+        const p=await queryPage({search});assert.equal(p.calls.length,0);assert.equal(p.ui.mintBtn,undefined);
+    }
+    for(const edit of [r=>r.name=single.name,r=>r.sha=single.sha,r=>r.task_id=4049,
+        r=>r.pr=2323,r=>r.gates.receipt_id=2664,r=>r.conditions=single.release,r=>r.base_sha='e'.repeat(40)]){
+        const p=await queryPage({},edit);assert.equal(p.calls.length,1);assert.equal(p.ui.ownerMint.click,undefined);
+    }
+    const badRoot=await queryPage({},(r,i)=>i.claims.vac_context.release=single.release);
+    await badRoot.ui.ownerMint.click();assert.ok(badRoot.ui.ownerGrant.disabled);
+    const badPermit=await queryPage({},(r,i,p)=>p.task_id=4049);
+    await badPermit.ui.ownerMint.click();await badPermit.ui.ownerGrant.click();
+    assert.match(badPermit.ui.ownerGrant.textContent,/unconfirmed/);
 });
 
 test('owner release refuses stale, wrong, ambiguous or unready candidates before mint', async()=>{

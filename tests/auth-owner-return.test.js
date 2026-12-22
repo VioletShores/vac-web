@@ -15,7 +15,7 @@ const success = ceremony.match(/function showSuccess\(\)\s*\{[\s\S]*?\n\}/)[0];
 const origin = 'https://vacprotocol.org';
 const ownerQuery = '?return=%2Fgrant%3Freview%3D4049';
 
-function render(search, {verified=true, embedded=false, vault=false, referrer=''}={}) {
+function render(search, {verified=true, embedded=false, vault=false, referrer='', nav=barScript}={}) {
     const nodes = new Map();
     const node = () => ({style:{}, textContent:'', innerHTML:'', appendChild(child) {
         if (child.id) nodes.set(child.id, child);
@@ -46,7 +46,7 @@ function render(search, {verified=true, embedded=false, vault=false, referrer=''
             biometric_verification:{overall_score:0.94,trust_level:'high'}},
         startVouchPolling(){}, goToStep(step){assert.equal(step,4)}
     });
-    for (const source of [barScript,footerScript,success+'\nshowSuccess();']) {
+    for (const source of [nav,footerScript,success+'\nshowSuccess();']) {
         vm.runInContext(source,context);
     }
     return {bar,footer,primary:nodes.get('vacContinueBtn'),decision:nodes.get('vacDecisionContinue'),handedOff};
@@ -61,6 +61,20 @@ test('the verified owner returns to the exact merge review without a demo or ext
         assert.equal(bar.textContent,'← Back to merge review #2323');
         assert.ok(footer.hidden || footer.style.display==='none');
     }
+});
+
+test('verified query-work return uses only the published task and never the ordinary grant or a demo',()=>{
+    const nav=barScript.replace(/var queryReview = [^;]+;/,'var queryReview = {task:4567,pr:3456};');
+    const search='?return=%2Fgrant%3Freview%3D4567';
+    const {bar,primary}=render(search,{nav});
+    assert.equal(primary.href,'/grant?review=4567');
+    assert.equal(primary.textContent,'Continue to merge review #3456 →');
+    assert.equal(bar.href,primary.href);
+    assert.equal(bar.textContent,'← Back to merge review #3456');
+    assert.equal(render(search,{nav,vault:true}).primary,undefined);
+    assert.equal(render(search,{nav,verified:false}).primary,undefined);
+    assert.equal(render(search,{nav,embedded:true}).primary,undefined);
+    assert.notEqual(render(search+'%26review%3D4049',{nav}).primary.href,primary.href);
 });
 
 test('ordinary grant stays separate from the one owner decision',()=>{
