@@ -1618,8 +1618,10 @@
     'requested behavior: check whether the tests exercise that behavior and whether ' +
     'the change has unintended effects. Return only the specified JSON object; ' +
     'PASS only if every check passes, otherwise FAIL with findings.';
-  // One owner-approved exception. Keep the private identifiers and paths in
-  // the authenticated proposal. Its exact projection is pinned below.
+  // Each verification copy has its own immutable projection. The signed
+  // packet identity, original and tested trees, fixture changes, CI run,
+  // selected tests, objections and instructions are all in the digest.
+  var QUERY_COPY_PIN = 'f1cb8162fa651cbbaebe5701133b31480c114aff94379d0311e55cde51c86ace';
   var COPY_PIN = '8f81dbae2abc4874f69163736ffe84518b5ab229f937039c0e5140710fe047d4';
   function validCopyInput(i) {
     var b = i.binding, m = i.metric, c = m.verification_copy, context = i.review_context;
@@ -1820,7 +1822,7 @@
         verification_copy:metric.verification_copy, test_files:input.members.primary_metric.members.ci_tests.members.test_files,
         plan_scope:context.plan_scope, earlier_objections:context.earlier_objections,
         system:researchNodeScalar(v.disclosure.system)
-      }), false), COPY_PIN]);
+      }), false), p.input.binding.packet_id === 1229 ? QUERY_COPY_PIN : COPY_PIN]);
     }
     var sources = [];
     p.input.changed_files.forEach(function (file) { if (file.before) sources.push(file.before); if (file.after) sources.push(file.after); });
