@@ -619,3 +619,204 @@ test('vercel.json has a rewrite for /grant -> /grant.html', () => {
     assert.ok(match, '/grant rewrite missing from vercel.json');
     assert.equal(match.destination, '/grant.html');
 });
+
+// Full inline script and synthetic DOM. The fakes never send requests or create a session.
+const single = {
+    repo: 'VioletShores/athena', task: 4049, release: 'owner-only:1227:2323:4049',
+    name: 'task-m2-de30cb-fix-link-preservation-in-backendwaformat',
+    sha: '7484a66e2eab99b0c8511c9b3e4c12c05793571d'
+};
+const waitForPage = () => new Promise(resolve => setImmediate(resolve));
+async function scopedPage({pathname='/grant',search='?review=4049',level='full',edit=()=>{},lost=false,opener=null}={}) {
+    const calls = [], ui = {};
+    const location = {pathname,search};
+    const events = {}, timers = [];
+    const popup = {location,opener,closed:false,close(){this.closed=true},
+        addEventListener(kind,listener){events[kind]=listener}};
+    const document = {getElementById(id) {
+        return ui[id] ??= {hidden:id==='ownerReturn'||id==='ownerGrant',
+            disabled:id==='ownerMint'||id==='ownerGrant',
+            setAttribute(k,v){this[k]=v}, addEventListener(k,f){this[k]=f}};
+    }};
+    const user = {auth_level:level,email:'owner@example.invalid'};
+    const VAC = {isAuthenticated:async()=>true,getUser:()=>user,getToken:()=>'offline-session'};
+    const localStorage = {getItem:()=>null,setItem(){throw Error('unexpected write')}};
+    const candidate = {repo:single.repo,stale:false,candidates:[
+        {name:single.name,sha:single.sha,pr:2323,ready:true,mergeable:true,gates:{status:'passed',receipt_id:2664},
+         task_id:4049,base:'main',base_sha:'4a8036064ce2db0a5bb7c22b5cc0baaaaf5c775a',
+         repo:single.repo,conditions:single.release}]};
+    const now = Math.floor(Date.now()/1000);
+    const issue = {jti:'sample-id',compact_jwt:'offline.credential.only',claims:{jti:'sample-id',
+        aud:'vacprotocol.org',sub:'agent:athena-merge-lane',iat:now,exp:now+1800,
+        vac_max_depth:0,vac_parent_jti:null,vac_delegation_depth:0,vac_assurance_level:'L3',
+        vac_scope:{actions:['merge'],resources:['repo:'+single.repo],exclusions:[],constraints:{}},
+        vac_context:{surface:'grant',purpose:'athena permit v1 merge scope',release:single.release,
+            vac_authorisation:{attested_by:'server',auth_level:'full',assurance_basis:'session:full',
+                authorised_email:user.email}}}};
+    const receipt = {permit:{id:7,task_id:single.task,conditions:single.release,repo:single.repo,
+        vat_jti:'sample-id',status:'active',required_assurance:'L3',
+        expires_at:new Date((now+1800)*1000).toISOString(),
+        scope:'merge',branches:[{name:single.name,sha:single.sha}],authority_class:'human-rooted'}};
+    edit({candidate,issue,receipt});
+    const fetch = async (url,options={}) => {
+        calls.push({url,method:options.method||'GET',body:options.body&&JSON.parse(options.body)});
+        if (lost && url.includes('/by-vat')) throw Error('offline.credential.only');
+        const payload = url.includes('merge-candidates') ? candidate : url.includes('vat/issue') ? issue : receipt;
+        return {ok:true,json:async()=>payload};
+    };
+    new Function('window','document','VAC','localStorage','fetch','setTimeout',src)(
+        popup,document,VAC,localStorage,fetch,fn=>timers.push(fn));
+    await waitForPage();
+    return {ui,location,calls,popup,events,timers};
+}
+
+test('owner release retains full ceremony and returns to this decision, without broadening ordinary grant', async()=>{
+    const gated = await scopedPage({level:'quick'});
+    assert.equal(gated.calls.length,0);
+    gated.ui.startCeremonyBtn.click();
+    assert.equal(gated.location.href,'/auth?return=%2Fgrant%3Freview%3D4049');
+    for (const route of [{search:''},{search:'?review=4048'}]) {
+        const other = await scopedPage(route);
+        assert.equal(other.calls.length,0);
+        assert.ok(other.ui.mintBtn);
+        assert.equal(other.ui.ownerMint,undefined);
+    }
+    for (const route of [{pathname:'/grant.html'},{search:'?review=4049&review=8'},{search:'?review=4049&extra=true'}]) {
+        const ambiguous = await scopedPage(route);
+        assert.equal(ambiguous.calls.length,0);
+        assert.equal(ambiguous.ui.mintBtn,undefined);
+        assert.equal(ambiguous.ui.ownerMint,undefined);
+        assert.match(ambiguous.ui.stage.innerHTML,/Reopen task/);
+    }
+});
+
+test('owner release requires separate mint and grant clicks for exactly one revision', async()=>{
+    const {ui,calls} = await scopedPage();
+    assert.deepEqual(calls.map(c=>[c.method,c.url]),[
+        ['GET','https://api.athenapilot.ai/v1/mac/merge-candidates?repo=VioletShores%2Fathena&review=4049']]);
+    assert.ok(ui.stage.innerHTML.includes(single.name) && ui.stage.innerHTML.includes(single.sha));
+    assert.match(ui.stage.innerHTML,/PR #2323/);
+    assert.doesNotMatch(ui.stage.innerHTML,/candidate-checkbox/);
+    assert.equal(ui.ownerMint.disabled,false);
+    assert.ok(ui.ownerGrant.disabled && ui.ownerGrant.hidden);
+    await ui.ownerGrant.click();
+    assert.equal(calls.length,1);
+    const preparing = ui.ownerMint.click();
+    assert.ok(ui.ownerMint.disabled);
+    assert.equal(ui.ownerMint['aria-busy'],'true');
+    await Promise.all([preparing,ui.ownerMint.click()]);
+    assert.equal(calls.length,2);
+    assert.equal(calls[1].url,'https://vac-system-production.up.railway.app/v1/vat/issue');
+    assert.equal(calls[1].method,'POST');
+    const mint = calls[1].body;
+    assert.equal(mint.authorising_session_token,'offline-session');
+    assert.equal(mint.max_depth,0);
+    assert.equal(mint.expiry_seconds,1800);
+    assert.deepEqual(mint.actions,['merge']);
+    assert.deepEqual(mint.resources,['repo:'+single.repo]);
+    assert.deepEqual(mint.context,{surface:'grant',purpose:'athena permit v1 merge scope',release:single.release});
+    assert.equal(ui.ownerGrant.disabled,false);
+    assert.equal(ui.ownerGrant.hidden,false);
+    const approving = ui.ownerGrant.click();
+    assert.ok(ui.ownerGrant.disabled);
+    assert.equal(ui.ownerGrant['aria-busy'],'true');
+    assert.match(ui.ownerGrant.textContent,/Sending/);
+    await Promise.all([approving,ui.ownerGrant.click()]);
+    await ui.ownerGrant.click();
+    assert.equal(calls.length,3);
+    assert.equal(calls[2].url,'https://api.athenapilot.ai/v1/mac/authorizations/by-vat?review=4049');
+    assert.equal(calls[2].method,'POST');
+    const grant = calls[2].body;
+    assert.deepEqual(Object.keys(grant).sort(),['branches','conditions','reason','repo','task_id','vat']);
+    assert.equal(grant.vat,'offline.credential.only');
+    assert.equal(grant.repo,single.repo);
+    assert.equal(grant.task_id,single.task);
+    assert.equal(grant.conditions,single.release);
+    assert.deepEqual(grant.branches,[{name:single.name,sha:single.sha}]);
+    assert.equal(ui.ownerGrant['aria-busy'],'false');
+    assert.match(ui.ownerGrant.textContent,/Approval received/);
+    assert.match(ui.ownerStatus.textContent,/permit #7 for PR #2323/);
+    assert.equal(ui.ownerReturn.hidden,false);
+    assert.match(ui.stage.innerHTML,/href="https:\/\/api\.athenapilot\.ai\/document-review\/4049"/);
+    assert.doesNotMatch(JSON.stringify(ui),/offline-session|offline\.credential\.only/);
+    assert.match(html,/\.owner-merge .*:hover/);
+    assert.match(html,/\.owner-merge .*:active/);
+});
+
+test('owner release refuses stale, wrong, ambiguous or unready candidates before mint', async()=>{
+    for (const edit of [
+        c=>c.repo='other',c=>c.stale=true,c=>c.candidates=[],c=>c.candidates.push(c.candidates[0]),
+        c=>c.candidates[0].name='wrong',c=>c.candidates[0].pr=2324,c=>c.candidates[0].sha='b'.repeat(40),
+        c=>c.candidates[0].ready=false,c=>c.candidates[0].mergeable=false,
+        c=>c.candidates[0].gates.status='failed',c=>c.candidates[0].task_id=11,
+        c=>delete c.candidates[0].conditions,c=>c.candidates[0].base_sha='0'.repeat(40),
+        c=>c.candidates[0].gates.receipt_id=2665]) {
+        const {ui,calls} = await scopedPage({edit:({candidate})=>edit(candidate)});
+        assert.equal(calls.length,1);
+        assert.ok(ui.ownerMint.disabled && ui.ownerGrant.disabled);
+        assert.equal(ui.ownerMint.click,undefined);
+        assert.match(ui.ownerStatus.textContent,/could not confirm/);
+    }
+});
+
+test('owner release requires server attestation and the exact non-delegable root', async()=>{
+    for (const edit of [
+        c=>c.vac_context.vac_authorisation.attested_by='client_asserted',
+        c=>c.vac_context.vac_authorisation.authorised_email='other@example.invalid',
+        c=>c.vac_assurance_level='L2',c=>c.vac_context.release='other',c=>c.vac_context.purpose='other',
+        c=>c.vac_scope.resources.push('repo:other'),c=>c.vac_scope.actions.push('deploy'),
+        c=>c.vac_scope.exclusions.push('other'),c=>c.vac_scope.constraints.other=true,c=>c.jti='other',
+        c=>c.vac_max_depth=1,c=>c.vac_delegation_depth=1,c=>c.exp+=1,c=>c.iat+=100,c=>c.exp=c.iat,
+        c=>{c.iat-=1900;c.exp-=1900}]) {
+        const {ui,calls} = await scopedPage({edit:({issue})=>edit(issue.claims)});
+        await ui.ownerMint.click();await ui.ownerGrant.click();
+        assert.equal(calls.length,2);
+        assert.ok(ui.ownerGrant.disabled);
+        assert.match(ui.ownerStatus.textContent,/No merge approval was sent/);
+    }
+});
+
+test('lost acknowledgement and mismatched permit do not confirm, retry or leak credentials', async()=>{
+    for (const config of [{lost:true},{edit:({receipt})=>receipt.permit.task_id=999},
+        {edit:({receipt})=>receipt.permit.branches.push({name:'other',sha:single.sha})},
+        {edit:({receipt})=>receipt.permit.authority_class='shared-secret'},
+        {edit:({receipt})=>receipt.permit.vat_jti='wrong-root'},
+        {edit:({receipt})=>receipt.permit.status='revoked'},
+        {edit:({receipt})=>receipt.permit.expires_at='2020-01-01T00:00:00Z'},
+        {edit:({receipt})=>receipt.permit.expires_at='2100-01-01T00:00:00Z'},
+        {edit:({receipt})=>receipt.permit.conditions='other'}]) {
+        const {ui,calls}=await scopedPage(config);
+        await ui.ownerMint.click();await ui.ownerGrant.click();await ui.ownerGrant.click();
+        assert.equal(calls.length,3);
+        assert.ok(ui.ownerGrant.disabled && !ui.ownerReturn.hidden);
+        assert.match(ui.ownerGrant.textContent,/unconfirmed/);
+        assert.doesNotMatch(JSON.stringify(ui),/offline-session|offline\.credential\.only/);
+    }
+});
+
+test('owner popup returns only after a click and acknowledgement from the same Athena tab', async()=>{
+    const origin='https://api.athenapilot.ai', posted=[];
+    const opener={focus(){},postMessage:(message,target)=>posted.push([message,target])};
+    const {ui,calls,popup,events,timers} = await scopedPage({opener});
+    const click=()=>ui.ownerReturn.click({preventDefault(){}});
+    const ack={origin,source:opener,data:{type:'vac-owner-merge-return-ready',task_id:4049}};
+    click();
+    await ui.ownerMint.click();
+    await ui.ownerGrant.click();
+    assert.deepEqual(posted,[]);
+    events.message(ack);
+    assert.equal(popup.closed,false);
+    click();click();
+    assert.deepEqual(posted,[[{type:'vac-owner-merge-return',task_id:4049},origin]]);
+    for(const invalid of [{origin:'https://wrong.invalid'},{source:{}},{data:null},
+        {data:{...ack.data,task_id:7}},{data:{...ack.data,type:'other'}}]) events.message({...ack,...invalid});
+    assert.equal(popup.closed,false);
+    timers.shift()();
+    assert.match(ui.ownerReturnHelp.textContent,/Follow one request/);
+    assert.match(ui.ownerStatus.textContent,/permit #7/);
+    events.message(ack);
+    assert.equal(popup.closed,false);
+    click();events.message(ack);
+    assert.equal(popup.closed,true);
+    assert.equal(calls.length,3);
+});
