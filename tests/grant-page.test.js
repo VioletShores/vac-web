@@ -781,7 +781,9 @@ test('owner release refuses stale, wrong, ambiguous or unready candidates before
         assert.equal(calls.length,1);
         assert.ok(ui.ownerMint.disabled && ui.ownerGrant.disabled);
         assert.equal(ui.ownerMint.click,undefined);
-        assert.match(ui.ownerStatus.textContent,/could not confirm/);
+        assert.match(ui.ownerStatus.textContent,/could not confirm.*already approved.*check the current status/);
+        assert.doesNotMatch(ui.ownerStatus.textContent,/No merge was requested|No merge has been approved/);
+        assert.ok(ui.ownerMint.hidden && !ui.ownerReturn.hidden);
     }
 });
 
@@ -811,38 +813,114 @@ test('lost acknowledgement and mismatched permit do not confirm, retry or leak c
         {edit:({receipt})=>receipt.permit.expires_at='2020-01-01T00:00:00Z'},
         {edit:({receipt})=>receipt.permit.expires_at='2100-01-01T00:00:00Z'},
         {edit:({receipt})=>receipt.permit.conditions='other'}]) {
-        const {ui,calls}=await scopedPage(config);
+        const posted=[];
+        const opener={postMessage:(...args)=>posted.push(args)};
+        const {ui,calls,popup}=await scopedPage({...config,opener});
         await ui.ownerMint.click();await ui.ownerGrant.click();await ui.ownerGrant.click();
         assert.equal(calls.length,3);
         assert.ok(ui.ownerGrant.disabled && !ui.ownerReturn.hidden);
         assert.match(ui.ownerGrant.textContent,/unconfirmed/);
+        assert.deepEqual(posted,[]);
+        assert.equal(popup.closed,false);
         assert.doesNotMatch(JSON.stringify(ui),/offline-session|offline\.credential\.only/);
     }
 });
 
-test('owner popup returns only after a click and acknowledgement from the same Athena tab', async()=>{
+async function ownerPopup(config={}) {
     const origin='https://api.athenapilot.ai', posted=[];
-    const opener={focus(){},postMessage:(message,target)=>posted.push([message,target])};
-    const {ui,calls,popup,events,timers} = await scopedPage({opener});
-    const click=()=>ui.ownerReturn.click({preventDefault(){}});
+    const opener={focused:0, focus(){this.focused++},postMessage:(message,target)=>posted.push([message,target])};
+    const page=await scopedPage({...config,opener});
+    const click=()=>{
+        let intercepted=false;
+        page.ui.ownerReturn.click({preventDefault(){intercepted=true}});
+        return intercepted;
+    };
     const ack={origin,source:opener,data:{type:'vac-owner-merge-return-ready',task_id:4049}};
+    const expected=[[{type:'vac-owner-merge-return',task_id:4049},origin]];
+    return {...page,posted,opener,click,ack,expected};
+}
+
+test('a confirmed permit signals Athena once and closes only after the original tab acknowledges',async()=>{
+    const {ui,calls,popup,events,timers,posted,opener,click,ack,expected}=await ownerPopup();
     click();
-    await ui.ownerMint.click();
-    await ui.ownerGrant.click();
-    assert.deepEqual(posted,[]);
     events.message(ack);
+    await ui.ownerMint.click();
+    assert.deepEqual(posted,[]);
     assert.equal(popup.closed,false);
+    await ui.ownerGrant.click();
+    assert.deepEqual(posted,expected);
+    assert.match(ui.ownerReturn.textContent,/Returning/);
+    assert.equal(opener.focused,0);
     click();click();
-    assert.deepEqual(posted,[[{type:'vac-owner-merge-return',task_id:4049},origin]]);
+    await ui.ownerGrant.click();
+    assert.deepEqual(posted,expected);
     for(const invalid of [{origin:'https://wrong.invalid'},{source:{}},{data:null},
         {data:{...ack.data,task_id:7}},{data:{...ack.data,type:'other'}}]) events.message({...ack,...invalid});
     assert.equal(popup.closed,false);
+    assert.equal(opener.focused,0);
+    events.message(ack);
+    events.message(ack);
+    timers.forEach(fn=>fn());
+    assert.equal(popup.closed,true);
+    assert.equal(opener.focused,1);
+    assert.equal(calls.length,3);
+});
+
+test('a lost return acknowledgement leaves a normal link, with no second grant or late close',async()=>{
+    const {ui,calls,popup,events,timers,posted,opener,click,ack,expected}=await ownerPopup();
+    await ui.ownerMint.click();
+    await ui.ownerGrant.click();
     timers.shift()();
     assert.match(ui.ownerReturnHelp.textContent,/Follow one request/);
     assert.match(ui.ownerStatus.textContent,/permit #7/);
+    assert.equal(ui.ownerReturn.textContent,'Return to Athena');
+    assert.equal(click(),false);
     events.message(ack);
     assert.equal(popup.closed,false);
-    click();events.message(ack);
-    assert.equal(popup.closed,true);
+    assert.equal(opener.focused,0);
+    assert.deepEqual(posted,expected);
     assert.equal(calls.length,3);
+});
+
+test('opener unavailable before or after the receipt leaves a manual return and the confirmed status',async()=>{
+    for(const mode of ['missing','closed','throw','closed before reply','changed','blocked close']) {
+        const page=mode==='missing' ? await scopedPage() : await ownerPopup();
+        const {ui,calls,popup,events,timers,posted,opener,click,ack}=page;
+        await ui.ownerMint.click();
+        if (mode==='closed') opener.closed=true;
+        if (mode==='throw') opener.postMessage=()=>{throw Error('blocked')};
+        await ui.ownerGrant.click();
+        if (mode==='closed' || mode==='throw') assert.deepEqual(posted,[]);
+        if (mode==='closed before reply') opener.closed=true;
+        if (mode==='changed') popup.opener={};
+        if (mode==='blocked close') popup.close=()=>{};
+        if (ack) events.message(ack);
+        timers.forEach(fn=>fn());
+        assert.equal(popup.closed,false);
+        assert.equal(calls.length,3);
+        assert.equal(ui.ownerReturn.hidden,false);
+        assert.match(ui.ownerStatus.textContent,/permit #7/);
+        assert.match(ui.ownerReturnHelp.textContent,/Follow one request/);
+        if (click) assert.equal(click(),false);
+    }
+});
+
+test('unconfirmed attempts only return to the original Athena tab on a manual click',async()=>{
+    for(const config of [{lost:true},{edit:({candidate})=>candidate.stale=true},
+        {edit:({issue})=>issue.claims.vac_max_depth=1}]) {
+        const {ui,calls,popup,events,posted,opener,click,ack,expected}=await ownerPopup(config);
+        if (ui.ownerMint.click) await ui.ownerMint.click();
+        if (!ui.ownerGrant.disabled) await ui.ownerGrant.click();
+        const count=calls.length;
+        assert.equal(ui.ownerReturn.hidden,false);
+        assert.deepEqual(posted,[]);
+        events.message(ack);
+        assert.equal(popup.closed,false);
+        assert.equal(opener.focused,0);
+        assert.equal(click(),true);
+        assert.deepEqual(posted,expected);
+        events.message(ack);
+        assert.equal(popup.closed,true);
+        assert.equal(calls.length,count);
+    }
 });

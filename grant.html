@@ -686,34 +686,43 @@ function ownerPermitMatches(data, rootExpiry, rootId) {
 }
 
 function ownerReturnLink(link, help) {
-  var parent = window.opener, waiting = false;
-  if (!parent || parent.closed) return; // Same-tab return uses Athena's existing review session.
+  var parent = window.opener, waiting = false, manual = false;
+  // A same-tab visit keeps the normal, fixed Athena link. Never navigate it automatically.
+  function hasOpener() {
+    return parent && parent !== window && parent === window.opener && !parent.closed;
+  }
   function fallback() {
     waiting = false;
-    link.textContent = 'Try returning to Athena again';
-    help.textContent = 'Switch to your original “Follow one request” tab to check task #4049.';
+    manual = true;
+    link.textContent = 'Return to Athena';
+    help.textContent = 'Open the saved review here or switch to “Follow one request” in Athena to check task #4049.';
   }
+  if (!hasOpener()) return fallback;
   window.addEventListener('message', function (event) {
     var reply = event.data;
     if (!waiting || event.origin !== ATHENA_API || event.source !== parent || !reply ||
         reply.type !== 'vac-owner-merge-return-ready' || reply.task_id !== OWNER_SCOPE.task) return;
+    if (!hasOpener()) { fallback(); return; }
     waiting = false;
-    try { parent.focus(); } catch (_) {}
-    try { window.close(); } catch (_) {}
-    setTimeout(fallback, 500);
+    try { parent.focus(); window.close(); } catch (_) { fallback(); return; }
+    setTimeout(function () { if (!window.closed) fallback(); }, 500);
   });
-  link.addEventListener('click', function (event) {
-    event.preventDefault();
-    if (waiting || link.hidden) return;
-    if (parent.closed) { fallback(); return; }
+  function resume() {
+    if (manual || waiting || link.hidden) return;
+    if (!hasOpener()) { fallback(); return; }
     waiting = true;
     link.textContent = 'Returning to Athena…';
-    try { parent.focus(); } catch (_) {}
     try {
       parent.postMessage({type:'vac-owner-merge-return',task_id:OWNER_SCOPE.task}, ATHENA_API);
     } catch (_) { fallback(); return; }
     setTimeout(function () { if (waiting) fallback(); }, 1500);
+  }
+  link.addEventListener('click', function (event) {
+    if (manual || !hasOpener()) return; // Leave the visible link usable even after a lost reply.
+    event.preventDefault();
+    resume();
   });
+  return resume;
 }
 
 async function ownerRequest(url, body) {
@@ -734,7 +743,7 @@ async function renderOwnerMerge(user) {
   setExplain('');
   stageEl.innerHTML =
     '<section class="card owner-merge"><h2>Preserve links in WhatsApp messages</h2>' +
-    '<p class="p">Athena is requesting one merge of PR #2323 for the owner-only service. Your approval covers only the revision below for task #4049. It excludes deployment and all other merges.</p>' +
+    '<p class="p">This review covers one merge of PR #2323 for the owner-only service, limited to the revision below for task #4049. It excludes deployment and all other merges.</p>' +
     '<ul class="scope-list"><li><span class="k">Repository</span><span class="v">' + s.repo + '</span></li>' +
     '<li><span class="k">Branch</span><span class="v">' + s.name + '</span></li>' +
     '<li><span class="k">Revision</span><span class="v">' + s.sha + '</span></li></ul>' +
@@ -747,7 +756,7 @@ async function renderOwnerMerge(user) {
   var mint = document.getElementById('ownerMint'), grant = document.getElementById('ownerGrant');
   var status = document.getElementById('ownerStatus'), back = document.getElementById('ownerReturn');
   var steps = document.getElementById('ownerSteps');
-  ownerReturnLink(back, document.getElementById('ownerReturnHelp'));
+  var resumeAthena = ownerReturnLink(back, document.getElementById('ownerReturnHelp'));
   var root = null;
   function pending(button, label) {
     button.disabled = true;
@@ -760,11 +769,11 @@ async function renderOwnerMerge(user) {
     if (!ownerCandidateReady(candidates)) throw new Error('Revision unavailable');
   } catch (_) {
     steps.hidden = mint.hidden = true;
-    status.textContent = 'Athena could not confirm that this revision is ready. No merge was requested.';
+    status.textContent = 'Athena could not confirm that another approval is needed. If you already approved, check the current status in Athena.';
     back.hidden = false;
     return;
   }
-  status.textContent = 'Revision confirmed. No merge has been approved.';
+  status.textContent = 'Revision confirmed. Check the details before approving.';
   mint.disabled = false;
   mint.addEventListener('click', async function () {
     if (mint.disabled) return;
@@ -814,10 +823,13 @@ async function renderOwnerMerge(user) {
     } catch (_) {
       grant.textContent = 'Receipt unconfirmed';
       status.textContent = 'Athena may already have your approval. Check the saved request before doing anything else.';
+      return;
     } finally {
       grant.setAttribute('aria-busy','false');
       back.hidden = false;
     }
+    // A return is navigation only. It cannot request or retry a credential or permit.
+    resumeAthena();
   });
 }
 
