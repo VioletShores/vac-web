@@ -3,8 +3,18 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<meta name="theme-color" content="#0A0F1A">
+<meta id="themeColor" name="theme-color" content="#0A0F1A">
 <title>VAC — Grant Merge Authority</title>
+<link rel="icon" type="image/x-icon" href="/favicon.ico">
+<script>
+// Choose the originating workflow before first paint, including the session check.
+var OWNER_REVIEW = window.location.pathname === '/grant' && window.location.search === '?review=4049';
+if (OWNER_REVIEW) {
+  document.documentElement.classList.add('owner-review');
+  document.getElementById('themeColor').content = '#0D1117';
+  document.title = 'VAC Verify — Athena merge review #2323';
+}
+</script>
 <style>
 :root{
   --bg:#0A0F1A; --surface:#111826; --surface-raised:#161F31; --border:#232E42; --border-light:#2E3B54;
@@ -76,19 +86,56 @@ h1{font-size:19px;color:var(--text);font-weight:700;letter-spacing:-0.3px;margin
 .candidate-reason{width:100%;color:var(--text-quiet);font-size:11px;}
 
 .note{font-family:var(--mono);font-size:11px;color:var(--text-quiet);line-height:1.6;margin-top:16px;}
+/* Match the VAC Verify header, type and action colours throughout this review. */
+.review-only,.owner-review .standard-only{display:none}
+.owner-review .review-only{display:block}
+.owner-review{
+  --bg:#0D1117;--surface:#161B22;--border:#30363D;--text:#F0F6FC;--text-dim:#C9D1D9;--text-quiet:#8B949E;
+  --teal:#2DD4BF;--gold:var(--teal);--gold-bg:rgba(45,212,191,.08);--gold-border:rgba(45,212,191,.25);
+  --font:-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif;
+  --mono:ui-monospace,SFMono-Regular,'SF Mono',Menlo,Consolas,monospace;
+}
+.owner-review .wrap{max-width:560px;padding:0 clamp(12px,4vw,20px)}
+.owner-review .nav{border-bottom:1px solid var(--border);padding:0 20px;background:rgba(13,17,23,.95);margin-bottom:24px}
+.owner-review .nav-inner{max-width:560px;height:52px;margin:auto;display:flex;align-items:center;justify-content:space-between}
+.owner-review .nav-left{display:flex;align-items:center;gap:10px;text-decoration:none}
+.owner-review .nav-wordmark{font-weight:700;font-size:13px;color:var(--text);letter-spacing:1.5px}
+.owner-review .nav-wordmark span{font-weight:400;color:var(--text-quiet);letter-spacing:1px}
+.owner-review .nav-mode{padding:3px 8px;border-radius:4px}
+.owner-review .eyebrow,.owner-review h1{text-align:center;letter-spacing:normal}
+.owner-review .eyebrow{letter-spacing:2px;margin-bottom:4px}
+.owner-review h1{font-size:clamp(18px,5vw,24px);line-height:1.3;margin-bottom:18px}
+.owner-review .card{border-radius:14px;padding:clamp(16px,4vw,22px)}
+.owner-review .card h2{font-size:18px;color:var(--text);line-height:1.35;margin-bottom:8px}
+.owner-review .note,.owner-review .gate-msg,.owner-review .p{color:var(--text-dim);font:14px/1.55 var(--font)}
+.owner-review .note{text-align:center}
+.owner-review .btn{display:block;text-align:center;text-decoration:none;min-height:48px;border-radius:12px;font-size:16px;font-weight:800;background:var(--teal);color:#06121C}
+.owner-review .btn:disabled{cursor:default;opacity:1;background:var(--surface);color:var(--text-dim);border:1px solid var(--border)}
+.owner-review #startCeremonyBtn:hover,.owner-merge .btn:not(:disabled):hover{background:#5EEAD4}
+.owner-review .btn:focus-visible,.owner-review .nav-left:focus-visible{outline:3px solid #99F6E4;outline-offset:3px}
+.owner-review #startCeremonyBtn:active,.owner-merge .btn:not(:disabled):active{background:#14B8A6;transform:translateY(2px)}
 .owner-merge .scope-list .v{min-width:0;overflow-wrap:anywhere}
 .owner-merge .scope-list .k{color:var(--text-dim)}
-.owner-merge .btn{display:block;text-align:center;text-decoration:none;min-height:48px}
-.owner-merge .btn:not(:disabled):hover,.owner-merge .btn:focus-visible{background:#FFE192;outline:3px solid #8CC9FF;outline-offset:3px}
-.owner-merge .btn:not(:disabled):active{background:#FFF0C2;transform:translateY(2px)}
-.owner-merge .btn[aria-busy=true]{opacity:1;background:#93C5FD;cursor:wait}
-.owner-merge [role=status]{margin:16px 0 0;color:var(--text);overflow-wrap:anywhere}
+.owner-merge .btn[aria-busy=true]{background:var(--teal);color:#06121C;cursor:wait}
+.owner-merge .btn[aria-busy=false]:disabled{padding:0;min-height:0;border:none;font:600 14px var(--font)}
+.owner-merge [role=status]:not(:empty){margin:14px 0 0;color:var(--text);overflow-wrap:anywhere;text-align:center;font-size:14px}
 .owner-merge [hidden]{display:none}
+@media(max-width:420px){
+  .owner-merge .scope-list li{display:block}
+  .owner-merge .scope-list .v{display:block;text-align:left}
+}
 </style>
 </head>
 <body>
 <div class="page-shell">
-  <header class="top"><div class="wrap"><div class="top-row">
+  <header class="nav review-only"><div class="nav-inner">
+    <a href="/" class="nav-left">
+      <img src="/branding/vac-logo-icon-dark.png" width="22" height="22" alt="">
+      <div class="nav-wordmark">VAC <span>VERIFY</span></div>
+    </a>
+    <span class="nav-mode">ATHENA</span>
+  </div></header>
+  <header class="top standard-only"><div class="wrap"><div class="top-row">
     <div class="brand">
       <svg class="mark" viewBox="0 0 40 40" fill="none"><circle cx="20" cy="20" r="18" stroke="#C9A227" stroke-width="1.5"/><path d="M20 8 L20 32 M11 14 L29 26 M29 14 L11 26" stroke="#B8952A" stroke-width="1.2" opacity="0.55"/><circle cx="20" cy="20" r="4.5" fill="#C9A227"/></svg>
       <div><div class="brand-name">VAC Protocol</div><div class="brand-sub">VERIFIABLE AUTHORITY CHAIN</div></div>
@@ -97,7 +144,8 @@ h1{font-size:19px;color:var(--text);font-weight:700;letter-spacing:-0.3px;margin
   </div></div></header>
 
   <div class="wrap">
-    <div class="eyebrow">Athena permit v1</div>
+    <div class="eyebrow standard-only">Athena permit v1</div>
+    <div class="eyebrow review-only">Athena · Packet #1227</div>
     <h1 id="pageTitle">Grant merge authority</h1>
     <div id="stage"></div>
     <div class="note" id="explainNote"></div>
@@ -109,12 +157,12 @@ h1{font-size:19px;color:var(--text);font-weight:700;letter-spacing:-0.3px;margin
 'use strict';
 var API_BASE = 'https://vac-system-production.up.railway.app';
 var ATHENA_API = 'https://api.athenapilot.ai';
-var OWNER_REVIEW = window.location.pathname === '/grant' && window.location.search === '?review=4049';
 var RETURN_PATH = OWNER_REVIEW ? '/grant?review=4049' : '/grant';
 var REPO_RESOURCE = 'repo:VioletShores/athena';
 
 var stageEl = document.getElementById('stage');
 var explainEl = document.getElementById('explainNote');
+if (OWNER_REVIEW) document.getElementById('pageTitle').textContent = 'Review merge #2323';
 
 function setExplain(text) { explainEl.textContent = text; }
 
@@ -271,22 +319,21 @@ function bridgeCeremonySession() {
 function renderGate(insufficientTier, narration) {
   var authUrl = '/auth?return=' + encodeURIComponent(RETURN_PATH);
   var msg = insufficientTier
-    ? 'Your session isn’t full-tier. Quick re-auth is not accepted here — minting merge authority requires your own full verification ceremony (identity + live biometric).'
-    : 'No verified session found. Minting merge authority requires your own full verification ceremony (identity + live biometric) — quick tier is not acceptable.';
+    ? 'Quick verification cannot authorise a merge. Confirm your identity with a live biometric check.'
+    : 'Confirm your identity with a live biometric check. Verification alone does not approve a merge.';
+  var next = OWNER_REVIEW ? 'Continue to merge review #2323 →' : 'Continue to merge review →';
   var narrationHtml = narration
     ? '<div class="expiry-note" id="expiryNote"><span class="expiry-label">Previous authority</span>' + escapeHtml(narration) + '</div>'
     : '';
   stageEl.innerHTML =
     narrationHtml +
-    '<div class="gate-msg"><strong>Full ceremony required.</strong> ' + msg + '</div>' +
+    '<div class="gate-msg"><strong>Full verification required.</strong> ' + msg + '</div>' +
     '<button class="btn btn-gold" id="startCeremonyBtn" type="button">Start full verification</button>' +
-    '<div class="note">After verifying, use the “← Back to the demo” link at the top of that page to return here — the button at the bottom of that page goes elsewhere.</div>';
+    '<div class="note">After verification, select <strong>' + next + '</strong> to return here.</div>';
   document.getElementById('startCeremonyBtn').addEventListener('click', function () {
     window.location.href = authUrl;
   });
-  setExplain(narration
-    ? 'This page found a previous authority on this device that no longer validates. Quick renewal is not yet enabled, so it is sending you to the full biometric ceremony instead of minting anything.'
-    : 'This page checked your VAC session and found none at full tier, so it sent you to the full biometric ceremony instead of minting anything.');
+  setExplain('');
 }
 
 function renderMintCard(user) {
@@ -684,22 +731,22 @@ async function ownerRequest(url, body) {
 
 async function renderOwnerMerge(user) {
   var s = OWNER_SCOPE;
-  document.getElementById('pageTitle').textContent = 'One merge for the owner-only service';
   setExplain('');
   stageEl.innerHTML =
-    '<section class="card owner-merge"><h2>Athena · PR #2323</h2>' +
-    '<p class="p">Preserve WhatsApp links when formatting text. This decision covers only the revision below for packet #1227, task #4049. It grants no other merge or deployment authority.</p>' +
+    '<section class="card owner-merge"><h2>Preserve links in WhatsApp messages</h2>' +
+    '<p class="p">Athena is requesting one merge of PR #2323 for the owner-only service. Your approval covers only the revision below for task #4049. It excludes deployment and all other merges.</p>' +
     '<ul class="scope-list"><li><span class="k">Repository</span><span class="v">' + s.repo + '</span></li>' +
     '<li><span class="k">Branch</span><span class="v">' + s.name + '</span></li>' +
     '<li><span class="k">Revision</span><span class="v">' + s.sha + '</span></li></ul>' +
-    '<p class="p">First prepare a 30-minute, non-delegable VAC credential. Only the separate approval below can grant the merge.</p>' +
-    '<button type="button" class="btn btn-gold" id="ownerMint" disabled>Prepare VAC credential</button>' +
+    '<p class="p" id="ownerSteps">First, prepare your VAC credential. It lasts 30 minutes and cannot be delegated. You’ll approve the merge separately.</p>' +
+    '<button type="button" class="btn" id="ownerMint" disabled>Prepare VAC credential</button>' +
     '<p role="status" id="ownerStatus">Checking the reviewed revision with Athena…</p>' +
-    '<button type="button" class="btn btn-gold" id="ownerGrant" hidden disabled>Approve one merge for #2323</button>' +
-    '<a id="ownerReturn" class="btn btn-gold" rel="noreferrer noopener" href="' + ATHENA_API + '/document-review/4049" hidden>Return to Athena</a>' +
+    '<button type="button" class="btn" id="ownerGrant" hidden disabled>Approve one merge for #2323</button>' +
+    '<a id="ownerReturn" class="btn" rel="noreferrer noopener" href="' + ATHENA_API + '/document-review/4049" hidden>Return to Athena</a>' +
     '<p id="ownerReturnHelp" role="status"></p></section>';
   var mint = document.getElementById('ownerMint'), grant = document.getElementById('ownerGrant');
   var status = document.getElementById('ownerStatus'), back = document.getElementById('ownerReturn');
+  var steps = document.getElementById('ownerSteps');
   ownerReturnLink(back, document.getElementById('ownerReturnHelp'));
   var root = null;
   function pending(button, label) {
@@ -712,6 +759,7 @@ async function renderOwnerMerge(user) {
     var candidates = await ownerRequest(ATHENA_API + '/v1/mac/merge-candidates?repo=VioletShores%2Fathena&review=4049');
     if (!ownerCandidateReady(candidates)) throw new Error('Revision unavailable');
   } catch (_) {
+    steps.hidden = mint.hidden = true;
     status.textContent = 'Athena could not confirm that this revision is ready. No merge was requested.';
     back.hidden = false;
     return;
@@ -720,6 +768,7 @@ async function renderOwnerMerge(user) {
   mint.disabled = false;
   mint.addEventListener('click', async function () {
     if (mint.disabled) return;
+    steps.hidden = true;
     pending(mint,'Preparing your VAC credential…');
     try {
       var session = VAC.getToken();

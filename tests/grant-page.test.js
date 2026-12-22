@@ -633,7 +633,8 @@ async function scopedPage({pathname='/grant',search='?review=4049',level='full',
     const events = {}, timers = [];
     const popup = {location,opener,closed:false,close(){this.closed=true},
         addEventListener(kind,listener){events[kind]=listener}};
-    const document = {getElementById(id) {
+    const classes = new Set();
+    const document = {documentElement:{classList:classes},getElementById(id) {
         return ui[id] ??= {hidden:id==='ownerReturn'||id==='ownerGrant',
             disabled:id==='ownerMint'||id==='ownerGrant',
             setAttribute(k,v){this[k]=v}, addEventListener(k,f){this[k]=f}};
@@ -667,8 +668,33 @@ async function scopedPage({pathname='/grant',search='?review=4049',level='full',
     new Function('window','document','VAC','localStorage','fetch','setTimeout',src)(
         popup,document,VAC,localStorage,fetch,fn=>timers.push(fn));
     await waitForPage();
-    return {ui,location,calls,popup,events,timers};
+    return {ui,location,calls,popup,events,timers,classes};
 }
+
+test('owner review uses the VAC Verify mark and teal controls from sign-in through return',async()=>{
+    const auth = fs.readFileSync(path.join(__dirname,'..','auth.html'),'utf8');
+    const reviewHeader = html.match(/<header class="nav review-only">[\s\S]*?<\/header>/)[0];
+    for (const page of [auth,reviewHeader]) {
+        assert.match(page,/src="\/branding\/vac-logo-icon-dark\.png"/);
+        assert.match(page,/VAC <span>VERIFY<\/span>/);
+    }
+    assert.doesNotMatch(reviewHeader,/<svg/);
+    assert.match(html,/\.owner-review \.standard-only\{display:none\}/);
+    assert.match(html,/\.owner-review \.btn\{[^}]+background:var\(--teal\)/);
+    assert.match(html,/\.owner-review \.btn:focus-visible/);
+    assert.doesNotMatch(html,/Back to the demo/);
+    for (const level of ['quick','full']) {
+        const {classes,ui} = await scopedPage({level});
+        assert.ok(classes.has('owner-review'));
+        assert.equal(ui.pageTitle.textContent,'Review merge #2323');
+        assert.equal(ui.themeColor.content,'#0D1117');
+        if (level==='quick') assert.match(ui.stage.innerHTML,/Continue to merge review #2323 →/);
+        else assert.doesNotMatch(ui.stage.innerHTML,/btn-gold/);
+    }
+    const standard = await scopedPage({search:'',level:'quick'});
+    assert.ok(!standard.classes.has('owner-review'));
+    assert.match(standard.ui.stage.innerHTML,/Continue to merge review →/);
+});
 
 test('owner release retains full ceremony and returns to this decision, without broadening ordinary grant', async()=>{
     const gated = await scopedPage({level:'quick'});
