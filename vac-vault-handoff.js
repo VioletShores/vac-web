@@ -1622,6 +1622,9 @@
   // packet identity, original and tested trees, fixture changes, CI run,
   // selected tests, objections and instructions are all in the digest.
   var QUERY_COPY_PIN = 'f1cb8162fa651cbbaebe5701133b31480c114aff94379d0311e55cde51c86ace';
+  // The correction has its own immutable proof, including its sealed PLAN
+  // and EXECUTE hashes. No fallback to the earlier query or ordinary code.
+  var QUERY_REPAIR_COPY_PIN = '26ea976a356a0ad7c299e31f973a4dd5097de38fd9b9e88469837504644e9e67';
   var COPY_PIN = '8f81dbae2abc4874f69163736ffe84518b5ab229f937039c0e5140710fe047d4';
   function validCopyInput(i) {
     var b = i.binding, m = i.metric, c = m.verification_copy, context = i.review_context;
@@ -1724,6 +1727,7 @@
         new Set(Object.values(metric.required_jobs)).size !== CODE_REVIEW_JOBS.length ||
         !exactKeys(metric.checkouts, CODE_REVIEW_JOBS) ||
         !exactKeys(metric.jobs, ['pytest','real-postgres']) || !exactKeys(metric.files, req.test_files)) return bad;
+    if (b.task_id === 4055 && (b.packet_id !== 1229 || !copy)) return bad;
     if (copy && !validCopyInput(i)) return bad;
     var testedTree = copy ? metric.verification_copy.tested_tree_sha : i.work_tree_sha;
     if (!CODE_REVIEW_JOBS.every(function (name) {
@@ -1815,14 +1819,21 @@
     if (p.input.metric.verification_copy) {
       var binding = input.members.binding.members, metric = input.members.metric.members;
       var context = input.members.review_context.members;
-      checks.push([researchWriteNode(researchNodeObject({
+      var pin = p.input.binding.packet_id === 1229 ? QUERY_COPY_PIN : COPY_PIN;
+      var projection = {
         packet_id:binding.packet_id, packet_ref:binding.packet_ref, task_id:binding.task_id,
         work_sha:binding.work_sha, work_tree_sha:input.members.work_tree_sha,
         run_id:metric.run_id, run_attempt:metric.run_attempt, event:metric.event,
         verification_copy:metric.verification_copy, test_files:input.members.primary_metric.members.ci_tests.members.test_files,
         plan_scope:context.plan_scope, earlier_objections:context.earlier_objections,
         system:researchNodeScalar(v.disclosure.system)
-      }), false), p.input.binding.packet_id === 1229 ? QUERY_COPY_PIN : COPY_PIN]);
+      };
+      if (p.input.binding.task_id === 4055) {
+        projection.plan_hash = binding.plan_hash;
+        projection.execute_hash = binding.execute_hash;
+        pin = QUERY_REPAIR_COPY_PIN;
+      }
+      checks.push([researchWriteNode(researchNodeObject(projection), false), pin]);
     }
     var sources = [];
     p.input.changed_files.forEach(function (file) { if (file.before) sources.push(file.before); if (file.after) sources.push(file.after); });
