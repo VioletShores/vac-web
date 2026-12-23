@@ -179,14 +179,16 @@ function copyFixture() {
   v.disclosure.system+=' Review the original work and exclude the test fixtures.';
   return bindCodeFixture(v);
 }
-function copyHarnessOptions(v=copyFixture(), query=false) {
+function copyHarnessOptions(v=copyFixture(), query=false, repair=false) {
   const i=v.proposal.input,b=i.binding,m=i.metric;
   const pin=crypto.createHash('sha256').update(codeFixtureJSON({
     packet_id:b.packet_id,packet_ref:b.packet_ref,task_id:b.task_id,work_sha:b.work_sha,work_tree_sha:i.work_tree_sha,
     run_id:m.run_id,run_attempt:m.run_attempt,event:m.event,verification_copy:m.verification_copy,
     test_files:i.primary_metric.ci_tests.test_files,plan_scope:i.review_context.plan_scope,
-    earlier_objections:i.review_context.earlier_objections,system:v.disclosure.system
+    earlier_objections:i.review_context.earlier_objections,system:v.disclosure.system,
+    ...(repair ? {plan_hash:b.plan_hash,execute_hash:b.execute_hash} : {})
   })).digest('hex');
+  if(repair) return {source:SRC.replace(/var QUERY_REPAIR_COPY_PIN = [^;]+;/,"var QUERY_REPAIR_COPY_PIN = '"+pin+"';")};
   if(query) return {source:SRC.replace(/var QUERY_COPY_PIN = [^;]+;/,"var QUERY_COPY_PIN = '"+pin+"';")};
   return {source:SRC.replace(/var COPY_PIN = '[a-f0-9]{64}'/,"var COPY_PIN = '"+pin+"'")};
 }
@@ -216,6 +218,47 @@ function queryCopyFixture() {
   i.review_context.earlier_objections=['Check final underscores in query values.'];
   return bindCodeFixture(v);
 }
+function repairCopyFixture() {
+  const v=queryCopyFixture(), i=v.proposal.input;
+  i.binding.task_id=i.metric.verification_copy.task_id=v.proposal.rail.task_id=4055;
+  return bindCodeFixture(v);
+}
+test('query correction requires its separate pin and stops at explicit consent',async()=>{
+  const v=repairCopyFixture();
+  await codeRefusal(v,copyMismatch);
+  await codeRefusal(v,copyMismatch,copyHarnessOptions(v,true));
+  const {h}=codeHarness(v,copyHarnessOptions(v,true,true));
+  h.window.VACVaultHandoff.onVerified(FULL);offerCode(h,v);await settleCode(h);
+  assert.ok(h.byId.vacDocumentReviewConfirm);
+  assert.match(allText(h.byId.vacDocumentReview),/excluded from delivery/);
+  assert.equal(h.fetches.length,0);
+});
+test('query correction rejects rebound work, PLAN, EXECUTE, run, proof or instructions',async()=>{
+  const opt=copyHarnessOptions(repairCopyFixture(),true,true);
+  for(const change of [
+    (v,i,m)=>i.binding.task_id=m.verification_copy.task_id=v.proposal.rail.task_id=4051,
+    (v,i,m)=>i.binding.plan_hash=v.proposal.rail.plan_hash='7'.repeat(64),
+    (v,i,m)=>i.binding.execute_hash=v.proposal.rail.execute_hash='8'.repeat(64),
+    (v,i,m)=>i.work_tree_sha=m.work_tree_sha='f'.repeat(40),
+    (v,i,m)=>m.run_id++,
+    (v,i,m)=>m.verification_copy.fixture_changes['fixtures/package-lock.json'].after='2'.repeat(40),
+    (v,i,m)=>i.review_context.earlier_objections=['unrelated'],
+    v=>v.disclosure.system+=' extra'
+  ]){
+    const v=repairCopyFixture(),i=v.proposal.input;
+    change(v,i,i.metric);await codeRefusal(bindCodeFixture(v),copyMismatch,opt);
+  }
+});
+test('query correction cannot use another packet or the ordinary no-copy path',async()=>{
+  const opt=copyHarnessOptions(repairCopyFixture(),true,true);
+  const other=repairCopyFixture();
+  other.proposal.input.binding.packet_id=1227;
+  await codeRefusal(bindCodeFixture(other),undefined,opt);
+  const v=codeFixture(),i=v.proposal.input;
+  i.binding.packet_id=1229;
+  i.binding.task_id=v.proposal.rail.task_id=4055;
+  await codeRefusal(bindCodeFixture(v),undefined,opt);
+});
 test('query copy verifies only its own projection and discloses both trees and every test-only file',async()=>{
   const v=queryCopyFixture(), opt=copyHarnessOptions(v,true);
   await codeRefusal(v,copyMismatch);

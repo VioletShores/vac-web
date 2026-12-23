@@ -72,6 +72,16 @@ body { font-family: var(--font); color: var(--text-secondary); background: var(-
 #vacContinueBtn:active { background: #14B8A6 !important; transform: translateY(2px); }
 .nav-mode { font-family: var(--mono); font-size: 10px; padding: 3px 8px; border-radius: 4px; letter-spacing: 0.5px; font-weight: 600; color: var(--purple); background: var(--purple-bg); border: 1px solid var(--purple-border); }
 
+/* The review scrolls into place under the sticky 52px navigation and its
+   1px divider. Keep its 16px gap even on animated entry. The panel sets
+   both properties inline, so scope the overrides to review only. */
+#step4 #vacVaultHandoff[aria-label="Athena independent review"] {
+    scroll-margin-top: calc(53px + 16px) !important;
+}
+#step4 #vacVaultHandoff[aria-label="Athena independent review"][data-tone="info"] {
+    border-top-color: #10B981 !important;
+}
+
 /* Step indicators */
 .steps-bar { display: flex; align-items: center; justify-content: center; gap: 8px; padding: 20px 0 8px; }
 .step-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--border); transition: all 0.3s; }
@@ -351,9 +361,9 @@ body { font-family: var(--font); color: var(--text-secondary); background: var(-
 <script src="/verdict-reasons.js?v=s204-20261103-face-id"></script>
 <!-- S207: pacing tuning for the mic test and the say-the-number step; values are clamped by the ceremony. -->
 <script src="/vac-ceremony-tuning.js?v=s207-20261124"></script>
-<script src="/vac-reauth-ceremony.js?v=s207-20261222-query-review"></script>
+<script src="/vac-reauth-ceremony.js?v=s207-20261224-query-repair"></script>
 <!-- athena PKT-S204-VAULT-MOBILE-HANDOFF: inert unless opened with ?handoff=&state= (defines nothing otherwise). -->
-<script src="/vac-vault-handoff.js?v=s207-20261222-query-review"></script>
+<script src="/vac-vault-handoff.js?v=s207-20261224-query-repair"></script>
 <script>
   window.va = window.va || function () { (window.vaq = window.vaq || []).push(arguments); };
 </script>

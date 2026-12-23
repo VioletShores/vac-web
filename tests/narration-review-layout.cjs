@@ -37,6 +37,43 @@ li{padding:14px 0;border-bottom:1px solid #334155}button:focus-visible,summary:f
 <script>var API_BASE=${JSON.stringify(VAC)};</script><script>${source}</script>
 <script>VACVaultHandoff.onVerified({authenticated:true,session_token:'fixture-only-not-valid',session:{auth_level:'full',email:'fixture@example.invalid'}},{});</script>`;
 
+// Render the actual document-review panel under auth.html's sticky header.
+// The simulated opener never provides a proposal or starts a review.
+const auth = fs.readFileSync(path.join(__dirname, '..', 'auth.html'), 'utf8');
+const reviewFixture = `<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1">
+  ${auth.match(/<style>[\s\S]*?<\/style>/)[0]}
+  <div class="nav"><div class="nav-inner">Simulated VAC</div></div>
+  <div style="height:200px"></div>
+  <div id="step4" class="step-section"><div style="height:1800px">Simulated report</div></div>
+  <script>${source}</script>
+  <script>
+    VACVaultHandoff.onVerified({authenticated:true,session_token:'fixture-only-not-valid',
+      session:{auth_level:'full',email:'fixture@example.invalid'}},{});
+    document.getElementById('step4').classList.add('active');
+  </script>`;
+
+async function checkReviewLayout(opener, viewport) {
+  const popup = opener.waitForEvent('popup', { timeout: 10000 });
+  await opener.evaluate(url => { window.open(url); }, VAC + '/auth?handoff=document-review&state=' + 'a'.repeat(64));
+  const page = await popup;
+  await page.setViewportSize(viewport);
+  const panel = page.locator('#vacVaultHandoff[data-tone="info"]');
+  await panel.waitFor({ state:'visible', timeout:10000 });
+  const layout = await panel.evaluate(async el => {
+    await new Promise(resolve => requestAnimationFrame(resolve));
+    await Promise.all(document.getAnimations().map(a => a.finished));
+    return {headerBottom:document.querySelector('.nav').getBoundingClientRect().bottom,
+      top:el.getBoundingClientRect().top, color:getComputedStyle(el).borderTopColor,
+      overflow:document.documentElement.scrollWidth > innerWidth};
+  });
+  assert(layout.top > layout.headerBottom && layout.top < viewport.height, 'review edge clears sticky navigation');
+  assert.equal(layout.color, 'rgb(16, 185, 129)');
+  assert.equal(layout.overflow, false);
+  await page.screenshot({path:path.join(out, `${viewport.width}-document-review.png`)});
+  await page.close();
+  return layout;
+}
+
 (async () => {
   const browser = await chromium.launch({ headless: true,
     args: ['--no-sandbox', '--disable-background-networking'] });
@@ -60,7 +97,8 @@ li{padding:14px 0;border-bottom:1px solid #334155}button:focus-visible,summary:f
             event.source.postMessage({type:'vac-vault-handoff-ack',state:event.data.state},'${VAC}');});</script>` });
         }
         if (url.origin === VAC && url.pathname === '/auth') {
-          return route.fulfill({ contentType: 'text/html', body: fixture });
+          const body = url.searchParams.get('handoff') === 'document-review' ? reviewFixture : fixture;
+          return route.fulfill({ contentType: 'text/html', body });
         }
         if (url.origin === VAC && url.pathname === '/v1/vat/issue') {
           return route.fulfill({ contentType: 'application/json', body: JSON.stringify({ compact_jwt: 'fixture.not-valid.not-a-token', claims: { exp: Date.now() / 1000 + 120 } }) });
@@ -70,6 +108,7 @@ li{padding:14px 0;border-bottom:1px solid #334155}button:focus-visible,summary:f
       });
       const opener = await context.newPage();
       await opener.goto(ATHENA + '/__offline_pr49_fixture');
+      const reviewLayout = await checkReviewLayout(opener, viewport);
       const popupPromise = opener.waitForEvent('popup', { timeout: 10000 });
       await opener.locator('#open').click();
       const page = await popupPromise;
@@ -132,7 +171,7 @@ li{padding:14px 0;border-bottom:1px solid #334155}button:focus-visible,summary:f
       assert(faceLayout.width <= faceLayout.viewport);
       assert(faceLayout.stageBottom <= faceLayout.cameraTop, 'separate step precedes camera rather than covering it');
       await facePage.screenshot({ path: path.join(out, `${viewport.width}-face-stage.png`) });
-      results.push({ viewport, before, after, faceLayout, interceptedRequests: requests.length, unexpectedRequests: unexpected.length, result: 'PASS' });
+      results.push({ viewport, before, after, faceLayout, reviewLayout, interceptedRequests: requests.length, unexpectedRequests: unexpected.length, result: 'PASS' });
       await context.close();
     }
     const report = { head: process.env.VAC_LAYOUT_HEAD_SHA || 'local', checkout: process.env.GITHUB_SHA || 'local', sourceSha256, ceremonySha256,
