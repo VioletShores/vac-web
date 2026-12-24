@@ -147,7 +147,7 @@
     continuation.expires_at = expires / 1000;
   }
 
-  var assertion = null, reviewProof = null;
+  var assertion = null, reviewProof = null, lifecycleProof = null;
   var assertionExpMs = 0;
   var sessionToken = null;
   var subject = null;
@@ -2070,8 +2070,27 @@
           !sameList(limits.providers,['google','openai','xai']) || !unique(limits.files) || limits.files.length > 8 ||
           !limits.files.every(function(f){return /^backend\/(?:[a-zA-Z0-9_-]+\/)*[a-zA-Z0-9_-]+\.py$/.test(f);})) return bad;
     }
+    var lifecycle = Object.prototype.hasOwnProperty.call(preview,'lifecycle_delegation');
+    if (lifecycle) {
+      var third = preview.lifecycle_delegation;
+      if (!bundled || !exactKeys(third,['json','nonce']) || !hex.test(third.nonce)) return bad;
+      var grant = researchParseCanonical(third.json).value, caps = grant.bounds;
+      if (!exactKeys(grant,['kind','research_nonce','review_nonce','packet_id','plan_hash','tenant_id','actor','intent','condition','bounds','accept_before']) ||
+          grant.kind !== 'north_star_owner_lifecycle_v1' || grant.research_nonce !== state ||
+          grant.review_nonce !== pair.nonce || grant.packet_id !== consent.packet_id ||
+          grant.plan_hash !== consent.plan_hash || grant.tenant_id !== consent.tenant_id ||
+          !documentSameJSON(grant.actor,consent.actor) || grant.intent !== consent.intent ||
+          grant.condition !== consent.condition || grant.accept_before !== consent.accept_before ||
+          !exactKeys(caps,['version','scope_sha256','repo','branch','files','attempts','corrections','seconds_per_attempt','turns_per_attempt','reviews','merges','base','deployments','target','ttl_seconds']) ||
+          caps.version !== 1 || !hex.test(caps.scope_sha256) || caps.repo !== 'VioletShores/athena' ||
+          !named(caps.branch) || !/^task-[a-zA-Z0-9_-]+$/.test(caps.branch) ||
+          !sameList(caps.files,limits.files) || caps.attempts !== 1 || caps.corrections !== 1 ||
+          !id(caps.seconds_per_attempt) || !id(caps.turns_per_attempt) ||
+          caps.reviews !== 1 || caps.merges !== 1 || caps.base !== 'main' ||
+          caps.deployments !== 1 || caps.target !== 'private_owner' || caps.ttl_seconds !== 3600) return bad;
+    }
     if (!exactKeys(preview, ['version','purpose','proposal','proposal_json','proposal_sha256','contract',
-        'contract_json','audience','nonce','permit_issued','disclosure'].concat(bundled?['review_delegation']:[])) || preview.version !== 2 ||
+        'contract_json','audience','nonce','permit_issued','disclosure'].concat(bundled?['review_delegation']:[],lifecycle?['lifecycle_delegation']:[])) || preview.version !== 2 ||
         preview.purpose !== 'canonical-research' || preview.audience !== target.audience ||
         preview.nonce !== state || preview.permit_issued !== false || !hex.test(preview.proposal_sha256) ||
         !documentSameJSON(p, preview.proposal) || !documentSameJSON(c, preview.contract)) return bad;
@@ -2191,6 +2210,7 @@
       // orchestrate_jobs._request_hash uses Python's default spaced separators.
       [researchWriteNode(wrapped, true), c.request_sha256]
     ];
+    if (preview.lifecycle_delegation) checks.push([preview.lifecycle_delegation.json,preview.lifecycle_delegation.nonce]);
     if (preview.review_delegation) checks.push([preview.review_delegation.json,preview.review_delegation.nonce]);
     p.base_request.canonical_research_input.sources.forEach(function (s) {
       checks.push([s.text, s.receipt.sha256]);
@@ -2265,8 +2285,9 @@
       pre.style.cssText = 'white-space:pre-wrap;overflow-wrap:anywhere;';
       el.appendChild(head); el.appendChild(pre); box.appendChild(el);
     }
-    var heading = document.createElement('h3'); heading.textContent = 'Review the research disclosure'; box.appendChild(heading);
-    line('Request: ' + p.binding.packet_ref + '. This is research for your existing request. Execution still needs its separate approval.');
+    var heading = document.createElement('h3'); heading.textContent = operation.lifecycle ? 'Approve your North Star plan' : 'Review the research disclosure'; box.appendChild(heading);
+    line(operation.lifecycle ? 'Request ' + p.binding.packet_ref + ' · One decision for this packet only.' :
+      'Request: ' + p.binding.packet_ref + '. This is research for your existing request. Execution still needs its separate approval.');
     if (p.selection.data_points === 0) {
       line('SignalRank had no prior results from your trust history for this ranking. It used available model information.');
     }
@@ -2290,10 +2311,23 @@
       line(terms.intent); line(terms.condition);
       line('One independent model selected by Athena from Google, OpenAI or xAI may receive the before and after source of these files, request, acceptance criteria, review instructions, identity and execution metadata, and test evidence. Up to 256 KiB.');
       terms.bounds.files.forEach(function(f){line(f);});
-      line('Additional budget US$1.00. No provider hard cap, retries, merge or deployment. Future changes are not yet available to inspect.');
+      line(operation.lifecycle ? 'Additional review budget US$1.00. No provider hard cap or review retries. You cannot yet inspect the future change.' :
+        'Additional budget US$1.00. No provider hard cap, retries, merge or deployment. Future changes are not yet available to inspect.');
       detail('Exact independent review authority', operation.review.json);
     }
-    confirm.textContent = operation.review ? 'Approve research and one independent review' : 'Approve these research calls';
+    if (operation.lifecycle) {
+      var plan = researchParseCanonical(operation.lifecycle.json).value;
+      var limits = plan.bounds;
+      line('Conditional execution and private release · one hour');
+      line(limits.repo + ' · ' + limits.branch + ' → main');
+      line('One worker attempt and at most one correction before independent review, for the listed files only. Each attempt has up to ' +
+        limits.turns_per_attempt + ' turns and ' + limits.seconds_per_attempt + ' seconds. Existing spending limits apply.');
+      line('A retry can restart the worker once only if the first attempt failed before review and published no change. Other stops still apply.');
+      line('After independent approval and passing checks, Athena may issue one permit to merge exactly the verified revision and deploy that result once to the private owner service.');
+      line('No wider rollout, additional review, future packet or standing access. If the scope changes or this authority expires, Athena must stop.');
+      detail('Exact conditional authority', operation.lifecycle.json);
+    }
+    confirm.textContent = operation.lifecycle ? 'Approve this packet through private delivery' : operation.review ? 'Approve research and one independent review' : 'Approve these research calls';
     confirm.style.cssText = 'min-height:44px;margin:12px 0;padding:12px 22px;background:#10B981;color:#07130f;border:0;border-radius:12px;font:700 16px system-ui;';
     confirm.addEventListener('click', function () {
       if (operationConfirmed || sending || acked || researchDeliveryAttempted) return;
@@ -2317,12 +2351,14 @@
       var left = Math.ceil((Date.parse(current.expiry) - Date.now()) / 1000);
       if (left <= 0) { refuseLive('vac_operation_expired'); return; }
       timer.style.color = left <= 30 ? '#ffcb78' : '#4fe3cf';
-      timer.textContent = 'Research approval · ' + Math.floor(left / 60) + ':' + String(left % 60).padStart(2, '0') +
+      timer.textContent = (current.lifecycle ? 'North Star decision · ' : current.review ? 'Research and review · ' : 'Research approval · ') + Math.floor(left / 60) + ':' + String(left % 60).padStart(2, '0') +
         (left <= 30 ? ' left · Allow time for delivery' : ' left');
       setTimeout(tick, 1000);
     }
     tick();
-    show('info', 'Your identity is verified. Read the complete disclosure before approving the research calls. Nothing has been queued by this page.', false);
+    show('info', operation.lifecycle ?
+      'Your identity is verified. Review the research, independent review, execution, merge and private deployment limits before approving this packet.' :
+      'Your identity is verified. Read the complete disclosure before approving the research calls. Nothing has been queued by this page.', false);
   }
   function receiveResearchPreview(message) {
     if (!canonicalResearch || researchPreviewExpired || !sessionToken || !subject || operation || operationConfirmed || sending || acked || researchDeliveryAttempted ||
@@ -2341,7 +2377,7 @@
       var late = matched ? researchPreviewFault(preview, pn.value, cn.value) : 'vac_projection_digest_mismatch';
       if (late) { operationRefused(late); return; }
       operation = {actor:pn.value.actor.email,expiry:pn.value.terms.expiry,proposal:pn.value,contract:cn.value,
-        proposal_json:preview.proposal_json,contract_json:preview.contract_json,disclosure:preview.disclosure,review:preview.review_delegation};
+        proposal_json:preview.proposal_json,contract_json:preview.contract_json,disclosure:preview.disclosure,review:preview.review_delegation,lifecycle:preview.lifecycle_delegation};
       operationJson = JSON.stringify(operation); renderResearchPreview();
     }, function () { if (generation === operationGeneration) operationRefused('vac_digest_unavailable'); });
   }
@@ -2583,7 +2619,9 @@
       var feedback = document.getElementById('vacResearchFeedback');
       if (button && feedback) {
         var uncertain = tone === 'warn' || tone === 'error';
-        var label = acked ? '✓ Research approval received' : uncertain ? 'Check status in Athena' :
+        var notSent = uncertain && !researchDeliveryAttempted && !delivered;
+        var label = acked ? (operation && operation.lifecycle ? '✓ North Star decision received' : '✓ Research approval received') :
+          notSent ? 'Decision not sent' : uncertain ? 'Check status in Athena' :
           delivered ? 'Sent · Waiting for Athena…' : 'Sending approval…';
         button.disabled = true;
         button.hidden = acked || uncertain;
@@ -2591,7 +2629,8 @@
         button.style.background = acked ? '#5be6ca' : uncertain ? '#ffd082' : '#85cbff';
         button.style.cursor = acked || uncertain ? 'default' : 'wait';
         document.getElementById('vacResearchTimer').textContent = label;
-        feedback.textContent = acked ? (operation && operation.review ? 'Research and independent review recorded. Execution still needs your approval.' : 'Research only. Execution still needs your approval.') :
+        feedback.textContent = acked ? (operation && operation.lifecycle ? 'North Star approvals recorded. Athena will check conditions before each action.' : operation && operation.review ? 'Research and independent review recorded. Execution still needs your approval.' : 'Research only. Execution still needs your approval.') :
+          notSent ? 'No decision was sent to Athena. Return to the original request to start again.' :
           uncertain ? 'Receipt unconfirmed. Check the original request in Athena. Do not approve again.' : label;
         if (acked || uncertain) researchReturn();
         else if (button.scrollIntoView) button.scrollIntoView({block:'nearest'});
@@ -2607,13 +2646,21 @@
   }
 
   function mint(generation, extra) {
+    var lifecycle = extra === 'lifecycle';
     var recipient = extra ? TARGETS['document-review'] : target;
     var nonce = extra ? operation.review.nonce : state;
-    if (!extra) reviewProof = null;
+    if (!extra) { reviewProof = null; lifecycleProof = null; }
     return fetch(apiBase() + '/v1/vat/issue', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
+      body: JSON.stringify(lifecycle ? {
+        human_identity: 'email:' + subject, authorising_session_token: sessionToken,
+        agent_id:'athena-l0-owner-lifecycle', resources:['repo:VioletShores/athena'],
+        actions:['execute','correct','merge','deploy_owner'], max_depth:0, expiry_seconds:3600,
+        sensitivity:'high', owner_lifecycle_nonce:operation.lifecycle.nonce,
+        constraints:{north_star:operation.lifecycle.nonce},
+        context:{release:'owner-only:plan:' + operation.lifecycle.nonce}
+      } : {
         human_identity: 'email:' + subject,
         agent_id: recipient.agent,
         resources: [recipient.resource],
@@ -2629,12 +2676,17 @@
           throw new Error((d && (d.message || d.error)) || ('VAC answered ' + r.status));
         }
         if (reviewedHandoff && generation !== operationGeneration) throw new Error('Verification changed');
-        if (extra) { reviewProof = b.compact_jwt; return; }
+        if (lifecycle) { lifecycleProof = b.compact_jwt; return; }
+        if (extra) {
+          reviewProof = b.compact_jwt;
+          if (operation.lifecycle) return mint(generation,'lifecycle');
+          return;
+        }
         assertion = b.compact_jwt;
         var exp = b.claims && typeof b.claims.exp === 'number' ? b.claims.exp * 1000 : Date.now() + LIFETIME_S * 1000;
         assertionExpMs = exp;
         if (canonicalResearch && operation.review) return mint(generation,true).catch(function(e){
-          assertion = null; reviewProof = null; throw e;
+          assertion = null; reviewProof = null; lifecycleProof = null; throw e;
         });
       });
     });
@@ -2654,6 +2706,7 @@
       // grant/job there. Missing ACK never starts a second mint or paid attempt.
       researchDeliveryAttempted = true;
       try { var result = { type: MSG, state: state, assertion: assertion };
+        if (operation.lifecycle) { if (!lifecycleProof) throw new Error('Missing lifecycle proof'); result.lifecycle_assertion = lifecycleProof; }
         if (operation.review) { if (!reviewProof) throw new Error('Missing review proof'); result.review_assertion = reviewProof; }
         window.opener.postMessage(result, target.origin); }
       catch (_error) {
@@ -2672,7 +2725,8 @@
     } else window.opener.postMessage({ type: MSG, state: state, assertion: assertion }, target.origin);
     delivered = true;
     show('info', canonicalResearch ?
-      'Research approval sent to Athena. Return there to check its persisted acceptance and outcome. Research is not complete and execution has not been approved.' : replacement ?
+      (operation && operation.lifecycle ? 'Decision sent. Check the saved North Star receipt in Athena before taking further action.' :
+      'Research approval sent to Athena. Return there to check its persisted acceptance and outcome. Research is not complete and execution has not been approved.') : replacement ?
       'Replacement authorisation sent to Athena. TWO ADDITIONAL paid calls may start after server checks. Prior timed-out calls may be charged. Do NOT retry; check Athena’s job receipt. This is not proof that reviews completed.' :
       documentReview ? 'Approval sent. Waiting for Athena to confirm receipt…' :
       'Sent to ' + destination + '. Return to that tab to finish ' + actionName + '.', !replacement && !canonicalResearch && !documentReview);
@@ -2778,7 +2832,7 @@
           show('warn', 'Athena checked your identity. The decision is still held; nothing has been authorised. Return to Athena for the next step.', false);
         }
       } else if (canonicalResearch) {
-        show('ok', 'Athena recorded acceptance of these research calls. Return to Athena for the existing request and its outcome. This acknowledgement does not mean research is complete and does not approve execution.', false);
+        show('ok', operation && operation.lifecycle ? 'Athena recorded the North Star decision. Check this packet for progress.' : 'Athena recorded acceptance of these research calls. Return to Athena for the existing request and its outcome. This acknowledgement does not mean research is complete and does not approve execution.', false);
       } else if (documentReview) {
         show('ok', 'Athena accepted your approval for one independent review. Return to Athena for its outcome. The review is not complete until its result is verified.', false);
       } else if (criticReview) {
