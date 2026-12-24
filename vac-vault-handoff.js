@@ -2351,12 +2351,14 @@
       var left = Math.ceil((Date.parse(current.expiry) - Date.now()) / 1000);
       if (left <= 0) { refuseLive('vac_operation_expired'); return; }
       timer.style.color = left <= 30 ? '#ffcb78' : '#4fe3cf';
-      timer.textContent = 'Research approval · ' + Math.floor(left / 60) + ':' + String(left % 60).padStart(2, '0') +
+      timer.textContent = (current.lifecycle ? 'North Star decision · ' : current.review ? 'Research and review · ' : 'Research approval · ') + Math.floor(left / 60) + ':' + String(left % 60).padStart(2, '0') +
         (left <= 30 ? ' left · Allow time for delivery' : ' left');
       setTimeout(tick, 1000);
     }
     tick();
-    show('info', 'Your identity is verified. Read the complete disclosure before approving the research calls. Nothing has been queued by this page.', false);
+    show('info', operation.lifecycle ?
+      'Your identity is verified. Review the research, independent review, execution, merge and private deployment limits before approving this packet.' :
+      'Your identity is verified. Read the complete disclosure before approving the research calls. Nothing has been queued by this page.', false);
   }
   function receiveResearchPreview(message) {
     if (!canonicalResearch || researchPreviewExpired || !sessionToken || !subject || operation || operationConfirmed || sending || acked || researchDeliveryAttempted ||
@@ -2617,7 +2619,9 @@
       var feedback = document.getElementById('vacResearchFeedback');
       if (button && feedback) {
         var uncertain = tone === 'warn' || tone === 'error';
-        var label = acked ? '✓ Research approval received' : uncertain ? 'Check status in Athena' :
+        var notSent = uncertain && !researchDeliveryAttempted && !delivered;
+        var label = acked ? (operation && operation.lifecycle ? '✓ North Star decision received' : '✓ Research approval received') :
+          notSent ? 'Decision not sent' : uncertain ? 'Check status in Athena' :
           delivered ? 'Sent · Waiting for Athena…' : 'Sending approval…';
         button.disabled = true;
         button.hidden = acked || uncertain;
@@ -2626,6 +2630,7 @@
         button.style.cursor = acked || uncertain ? 'default' : 'wait';
         document.getElementById('vacResearchTimer').textContent = label;
         feedback.textContent = acked ? (operation && operation.lifecycle ? 'North Star approvals recorded. Athena will check conditions before each action.' : operation && operation.review ? 'Research and independent review recorded. Execution still needs your approval.' : 'Research only. Execution still needs your approval.') :
+          notSent ? 'No decision was sent to Athena. Return to the original request to start again.' :
           uncertain ? 'Receipt unconfirmed. Check the original request in Athena. Do not approve again.' : label;
         if (acked || uncertain) researchReturn();
         else if (button.scrollIntoView) button.scrollIntoView({block:'nearest'});

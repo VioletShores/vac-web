@@ -3902,3 +3902,28 @@ test('no consent for a changed plan, missing review, different destination or ex
   const mismatch=ownerPlan();mismatch.lifecycle_delegation.nonce='a'.repeat(64);
   await researchRefusal(mismatch,'vac_projection_digest_mismatch');
 });
+
+test('North Star status names the whole decision, including after acknowledgement', async () => {
+  const preview=ownerPlan(), {h}=researchHarness(preview);
+  h.window.VACVaultHandoff.onVerified(FULL); offerResearch(h,preview); await settleResearch(h);
+  assert.match(h.byId.vacResearchTimer.textContent,/North Star decision/);
+  h.byId.vacCanonicalResearchConfirm.listeners.click(); await flush(); await flush(); await flush();
+  h.listeners.message.forEach(fn=>fn({origin:VAULT,source:h.op,
+    data:{type:'vac-vault-handoff-ack',state:preview.nonce,status:'research_accepted'}}));
+  assert.match(h.byId.vacResearchTimer.textContent,/North Star decision received/);
+});
+test('failed preparation and uncertain receipt give different retry guidance', async () => {
+  for (const fail of [1,2,3,0]) {
+    let count=0;
+    const preview=ownerPlan(), {h}=researchHarness(preview,{authFetch:()=> ++count===fail ?
+        {ok:false,status:503,body:{}} : {ok:true,status:200,body:{compact_jwt:JWT}}});
+    h.window.VACVaultHandoff.onVerified(FULL); offerResearch(h,preview); await settleResearch(h);
+    if (!fail) h.op.postMessage=()=>{throw new Error('unknown receipt')};
+    h.byId.vacCanonicalResearchConfirm.listeners.click(); await flush(); await flush(); await flush();
+    const status=h.byId.vacResearchFeedback.textContent;
+    assert.equal(count,fail || 3);
+    assert.equal(h.posted.filter(x=>x.m.type==='vac-vault-handoff').length,0);
+    assert.match(status,fail ? /No decision was sent/ : /Do not approve again/);
+    assert.doesNotMatch(status,fail ? /Do not approve again/ : /start again/);
+  }
+});
