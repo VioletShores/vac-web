@@ -3804,3 +3804,25 @@ for (const outcome of ['recorded','unconfirmed']) {
     assert.equal(h.navigations.length,0);
   });
 }
+
+function pendingReview() {
+  const v=codeFixture(), i=v.proposal.input;
+  const {head_sha, work_tree_sha, contract_sha256}=i.metric;
+  i.metric={head_sha,work_tree_sha,contract_sha256};
+  v.disclosure.system=v.disclosure.system.replace("the server's measured CI evidence",
+    "the test source. CI is checked separately before VERIFY. Never assume it passed");
+  return bindCodeFixture(v);
+}
+test('source-only review shows outstanding checks without a grant', async()=>{
+  const {h,v}=codeHarness(pendingReview());
+  h.window.VACVaultHandoff.onVerified(FULL); offerCode(h,v); await settleCode(h);
+  assert.ok(h.byId.vacDocumentReviewConfirm,JSON.stringify(h.posted));
+  assert.match(allText(h.byId.vacDocumentReview),/Test results are outstanding/);
+  assert.equal(h.fetches.length,0);
+});
+test('source-only review refuses false evidence, historical correction and changed tree',async()=>{
+  for(const change of [i=>i.metric.measured='pass',i=>i.binding.packet_id=1229,
+    i=>i.metric.work_tree_sha='f'.repeat(40),i=>i.metric.head_sha='b'.repeat(40)]) {
+    const v=pendingReview();change(v.proposal.input);await codeRefusal(bindCodeFixture(v));
+  }
+});
