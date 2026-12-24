@@ -8,28 +8,23 @@
 <link rel="icon" type="image/x-icon" href="/favicon.ico">
 <script>
 // Choose the originating workflow before first paint, including the session check.
-// Only a published, immutable scope may be selected. The URL cannot supply
-// a branch, revision, gate, PR or return destination.
-var QUERY_TASK = 4051;
-var QUERY_RELEASE = null;
-var OWNER_RELEASES = Object.freeze([
-  Object.freeze({
+// A task number is a selector only. Athena supplies the verified release.
+// Keep the historical release pinned to its original evidence and route.
+var ORIGINAL_RELEASE = Object.freeze({
     packet: 1227, receipt: 2664, repo: 'VioletShores/athena', task: 4049, pr: 2323,
     name: 'task-m2-de30cb-fix-link-preservation-in-backendwaformat',
     sha: '7484a66e2eab99b0c8511c9b3e4c12c05793571d',
     base: '4a8036064ce2db0a5bb7c22b5cc0baaaaf5c775a',
     release: 'owner-only:1227:2323:4049'
-  }),
-  QUERY_RELEASE
-].filter(Boolean));
-var OWNER_SCOPE = window.location.pathname === '/grant' && OWNER_RELEASES.find(function (s) {
-  return window.location.search === '?review=' + s.task;
 });
-var OWNER_REVIEW = !!OWNER_SCOPE;
+var ownerQuery = /^\?review=([1-9][0-9]*)$/.exec(window.location.search);
+var OWNER_TASK = ownerQuery && Number(ownerQuery[1]);
+var OWNER_REVIEW = window.location.pathname === '/grant' && Number.isSafeInteger(OWNER_TASK);
+var OWNER_SCOPE = OWNER_REVIEW && OWNER_TASK === ORIGINAL_RELEASE.task ? ORIGINAL_RELEASE : null;
 if (OWNER_REVIEW) {
   document.documentElement.classList.add('owner-review');
   document.getElementById('themeColor').content = '#0D1117';
-  document.title = 'VAC Verify — Athena merge review #' + OWNER_SCOPE.pr;
+  document.title = 'VAC Verify — Athena merge review';
 }
 </script>
 <style>
@@ -174,15 +169,18 @@ h1{font-size:19px;color:var(--text);font-weight:700;letter-spacing:-0.3px;margin
 'use strict';
 var API_BASE = 'https://vac-system-production.up.railway.app';
 var ATHENA_API = 'https://api.athenapilot.ai';
-var RETURN_PATH = OWNER_REVIEW ? '/grant?review=' + OWNER_SCOPE.task : '/grant';
+var RETURN_PATH = OWNER_REVIEW ? '/grant?review=' + OWNER_TASK : '/grant';
 var REPO_RESOURCE = 'repo:VioletShores/athena';
 
 var stageEl = document.getElementById('stage');
 var explainEl = document.getElementById('explainNote');
-if (OWNER_REVIEW) {
-  document.getElementById('pageTitle').textContent = 'Review merge #' + OWNER_SCOPE.pr;
-  document.getElementById('packetLabel').textContent = 'Athena · Packet #' + OWNER_SCOPE.packet;
+function showOwnerHeading(scope) {
+  document.title = 'VAC Verify — Athena merge review' + (scope ? ' #' + scope.pr : '');
+  document.getElementById('pageTitle').textContent = scope ? 'Review merge #' + scope.pr : 'Review one merge';
+  document.getElementById('packetLabel').textContent = 'Athena · ' +
+    (scope ? 'Packet #' + scope.packet : 'Task #' + OWNER_TASK);
 }
+if (OWNER_REVIEW) showOwnerHeading(OWNER_SCOPE);
 
 function setExplain(text) { explainEl.textContent = text; }
 
@@ -341,7 +339,7 @@ function renderGate(insufficientTier, narration) {
   var msg = insufficientTier
     ? 'Quick verification cannot authorise a merge. Confirm your identity with a live biometric check.'
     : 'Confirm your identity with a live biometric check. Verification alone does not approve a merge.';
-  var next = OWNER_REVIEW ? 'Continue to merge review #' + OWNER_SCOPE.pr + ' →' : 'Continue to merge review →';
+  var next = OWNER_SCOPE ? 'Continue to merge review #' + OWNER_SCOPE.pr + ' →' : 'Continue to merge review →';
   var narrationHtml = narration
     ? '<div class="expiry-note" id="expiryNote"><span class="expiry-label">Previous authority</span>' + escapeHtml(narration) + '</div>'
     : '';
@@ -652,14 +650,34 @@ function renderGrantError(message) {
   setExplain('The grant request to /v1/mac/authorizations/by-vat failed — no merge authority was created.');
 }
 
-function ownerCandidateReady(data) {
-  var s = OWNER_SCOPE;
+function ownerCandidateReady(data, s) {
   var row = data && Array.isArray(data.candidates) && data.candidates.length === 1 && data.candidates[0];
   return !!row && data.repo === s.repo && data.stale === false &&
     row.name === s.name && row.sha === s.sha && row.pr === s.pr && row.ready === true &&
     row.repo === s.repo && row.task_id === s.task && row.conditions === s.release &&
     row.base === 'main' && row.base_sha === s.base && row.mergeable === true &&
     gatesStatus(row.gates) === 'passed' && row.gates.receipt_id === s.receipt;
+}
+
+// This read is advisory until the by-VAC handler revalidates the same scope.
+// Never infer a candidate from a branch list, a URL parameter or a prior permit.
+function verifiedOwnerScope(data, task) {
+  function id(n) { return Number.isSafeInteger(n) && n > 0; }
+  function revision(v) { return typeof v === 'string' && /^[0-9a-f]{40}$/.test(v) && !/^0+$/.test(v); }
+  var r = data && Array.isArray(data.candidates) && data.candidates.length === 1 && data.candidates[0];
+  var old = ORIGINAL_RELEASE;
+  if (!r || !id(task) || r.task_id !== task || task === old.task ||
+      !id(r.packet_id) || r.packet_id === old.packet || !id(r.pr) || r.pr === old.pr ||
+      !r.gates || !id(r.gates.receipt_id) || r.gates.receipt_id === old.receipt ||
+      !revision(r.sha) || !revision(r.base_sha) || r.sha === r.base_sha || r.sha === old.sha ||
+      typeof r.name !== 'string' || r.name.length > 255 || r.name === old.name || r.name === 'main' ||
+      !/^[a-zA-Z0-9_][a-zA-Z0-9_.-]*(?:\/[a-zA-Z0-9_][a-zA-Z0-9_.-]*)*$/.test(r.name) ||
+      /\.\.|\.lock(?:\/|$)|\.(?:\/|$)/.test(r.name)) return null;
+  var receipt = r.gates.receipt_id;
+  var s = Object.freeze({packet:r.packet_id, task:task, repo:old.repo, pr:r.pr, receipt:receipt,
+    name:r.name, sha:r.sha, base:r.base_sha,
+    release:['owner-only', r.packet_id, r.pr, task, r.sha, r.base_sha, receipt].join(':')});
+  return ownerCandidateReady(data, s) ? s : null;
 }
 
 function ownerRootMatches(result, user) {
@@ -749,16 +767,31 @@ async function ownerRequest(url, body) {
 }
 
 async function renderOwnerMerge(user) {
-  var s = OWNER_SCOPE;
   setExplain('');
+  if (!OWNER_SCOPE) {
+    stageEl.innerHTML = '<p role="status">Checking the verified revision with Athena…</p>';
+    try {
+      var result = await ownerRequest(ATHENA_API + '/v1/owner/verified-merge/' + OWNER_TASK);
+      OWNER_SCOPE = verifiedOwnerScope(result, OWNER_TASK);
+    } catch (_) { OWNER_SCOPE = null; }
+    if (!OWNER_SCOPE) {
+      stageEl.innerHTML = '<p role="status" class="err-box">Athena could not confirm a single verified merge. ' +
+        'Reopen task #' + OWNER_TASK + ' from Follow one request to check its status.</p>';
+      return;
+    }
+    showOwnerHeading(OWNER_SCOPE);
+  }
+  var s = OWNER_SCOPE;
+  var title = s === ORIGINAL_RELEASE ? 'Preserve links in WhatsApp messages' :
+    s.packet === 1229 ? 'Preserve final underscores in link query values' : 'Merge the verified change';
   stageEl.innerHTML =
-    '<section class="card owner-merge"><h2>' + (s.packet === 1229 ?
-      'Preserve final underscores in link query values' : 'Preserve links in WhatsApp messages') + '</h2>' +
-    '<p class="p">This review covers one merge of PR #' + s.pr + ' for the owner-only service, limited to the revision below for task #' + s.task + '. It excludes deployment and all other merges.</p>' +
+    '<section class="card owner-merge"><h2>' + title + '</h2>' +
+    '<p class="p">Approve one merge of the reviewed files in PR #' + s.pr + ' into main for task #' + s.task +
+      ' at the exact revision below. This excludes deployment, future grants and all other merges.</p>' +
     '<ul class="scope-list"><li><span class="k">Repository</span><span class="v">' + s.repo + '</span></li>' +
-    '<li><span class="k">Branch</span><span class="v">' + s.name + '</span></li>' +
+    '<li><span class="k">Branch</span><span class="v">' + escapeHtml(s.name) + '</span></li>' +
     '<li><span class="k">Revision</span><span class="v">' + s.sha + '</span></li>' +
-    (s.packet === 1229 ? '<li><span class="k">Main revision</span><span class="v">' + s.base + '</span></li>' +
+    (s !== ORIGINAL_RELEASE ? '<li><span class="k">Main revision</span><span class="v">' + s.base + '</span></li>' +
       '<li><span class="k">Verification receipt</span><span class="v">#' + s.receipt + '</span></li>' : '') +
     '</ul>' +
     '<p class="p" id="ownerSteps">First, prepare your VAC credential. It lasts 30 minutes and cannot be delegated. You’ll approve the merge separately.</p>' +
@@ -779,8 +812,10 @@ async function renderOwnerMerge(user) {
     status.textContent = label;
   }
   try {
-    var candidates = await ownerRequest(ATHENA_API + '/v1/mac/merge-candidates?repo=VioletShores%2Fathena&review=' + s.task);
-    if (!ownerCandidateReady(candidates)) throw new Error('Revision unavailable');
+    if (s === ORIGINAL_RELEASE) {
+      var candidates = await ownerRequest(ATHENA_API + '/v1/mac/merge-candidates?repo=VioletShores%2Fathena&review=' + s.task);
+      if (!ownerCandidateReady(candidates, s)) throw new Error('Revision unavailable');
+    }
   } catch (_) {
     steps.hidden = mint.hidden = true;
     status.textContent = 'Athena could not confirm that another approval is needed. If you already approved, check the current status in Athena.';
@@ -905,14 +940,8 @@ function mintToken(user) {
 
 function checkSessionAndRender() {
   // Never drop an ambiguous owner link into the fleet's preselected list.
-  var reviews = new URLSearchParams(window.location.search).getAll('review');
-  var ambiguous = OWNER_RELEASES.find(function (s) { return reviews.includes(String(s.task)); });
-  // The independent review can precede a published merge candidate. During
-  // that interval a task-specific link must never lead to the fleet grant.
-  var pendingTask = QUERY_TASK && reviews.includes(String(QUERY_TASK)) ? QUERY_TASK : null;
-  if (!OWNER_REVIEW && (ambiguous || pendingTask)) {
-    stageEl.innerHTML = '<div role="status" class="err-box">Reopen task #' + (pendingTask || ambiguous.task) +
-      ' from Follow one request in Athena. This link does not identify one approval.</div>';
+  if (!OWNER_REVIEW && window.location.search) {
+    stageEl.innerHTML = '<div role="status" class="err-box">Reopen task details from Follow one request in Athena. This link does not identify one approval.</div>';
     return;
   }
   stageEl.innerHTML = '<div class="p">Checking your VAC session…</div>';
