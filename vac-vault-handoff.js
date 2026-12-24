@@ -1723,53 +1723,60 @@
         req.repository !== i.repo || req.workflow_path !== '.github/workflows/test.yml' || req.workflow_blob !== CODE_REVIEW_WORKFLOW ||
         !sameList(req.required_jobs, CODE_REVIEW_JOBS) || !Array.isArray(req.test_files) || !req.test_files.length || req.test_files.length > 100 ||
         !req.test_files.every(testPath) || new Set(req.test_files).size !== req.test_files.length ||
-        !sameList(req.test_files, req.test_files.slice().sort()) ||
-        !exactKeys(metric, ['kind','method','verifier','measured','outcome','pending','head_sha','reason','work_tree_sha',
-          'workflow_path','workflow_blob','contract_sha256','run_id','run_attempt','event','required_jobs','checkouts','jobs','files'].concat(copy ? ['verification_copy'] : [])) ||
-        metric.kind !== 'pass_fail' || metric.method !== req.method || metric.verifier !== req.verifier ||
-        metric.measured !== 'pass' || metric.outcome !== 'ci_tests_passed' || metric.pending !== false || metric.reason !== null ||
-        metric.head_sha !== b.work_sha || metric.work_tree_sha !== i.work_tree_sha || metric.workflow_path !== req.workflow_path ||
-        metric.workflow_blob !== req.workflow_blob || !hex.test(metric.contract_sha256) || !id(metric.run_id) || !id(metric.run_attempt) ||
-        ['pull_request','push','workflow_dispatch'].indexOf(metric.event) < 0 ||
-        !exactKeys(metric.required_jobs, CODE_REVIEW_JOBS) || !Object.values(metric.required_jobs).every(id) ||
-        new Set(Object.values(metric.required_jobs)).size !== CODE_REVIEW_JOBS.length ||
-        !exactKeys(metric.checkouts, CODE_REVIEW_JOBS) ||
-        !exactKeys(metric.jobs, ['pytest','real-postgres']) || !exactKeys(metric.files, req.test_files)) return bad;
-    if (correctionCopyPin(b.task_id) && (b.packet_id !== 1229 || !copy)) return bad;
-    if (copy && !validCopyInput(i)) return bad;
-    var testedTree = copy ? metric.verification_copy.tested_tree_sha : i.work_tree_sha;
-    if (!CODE_REVIEW_JOBS.every(function (name) {
-      var checkout = metric.checkouts[name];
-      return exactKeys(checkout, ['name','job_id','checkout_sha','checkout_tree_sha','log_sha256']) &&
-        checkout.name === name && checkout.job_id === metric.required_jobs[name] && sha.test(checkout.checkout_sha) &&
-        checkout.checkout_tree_sha === testedTree && (!copy || checkout.checkout_sha === metric.verification_copy.tested_sha) &&
-        hex.test(checkout.log_sha256);
-    })) return bad;
-    var countKeys = ['passed','failed','error','skipped','xfailed','xpassed','deselected','warning','rerun',
-      'subtests passed','subtests failed','subtests skipped','subtests xfailed','subtests xpassed'];
-    if (!['pytest','real-postgres'].every(function (name) {
-      var job = metric.jobs[name], checkout = metric.checkouts[name];
-      var account = copy && name === 'pytest';
-      return exactKeys(job, ['job_id','checkout_sha','checkout_tree_sha','collected','counts','log_sha256'].concat(account ? ['accounting'] : [])) &&
-        job.job_id === metric.required_jobs[name] && sha.test(job.checkout_sha) && job.checkout_tree_sha === testedTree &&
-        ['job_id','checkout_sha','checkout_tree_sha','log_sha256'].every(function (key) { return job[key] === checkout[key]; }) &&
-        Number.isSafeInteger(job.collected) && job.collected >= 0 && hex.test(job.log_sha256) &&
-        job.counts && typeof job.counts === 'object' && !Array.isArray(job.counts) && Object.keys(job.counts).length > 0 &&
-        Object.keys(job.counts).every(function (k) { return countKeys.indexOf(k) >= 0 && Number.isSafeInteger(job.counts[k]) && job.counts[k] >= 0; }) &&
-        (!account || validCopyAccounting(job, req.test_files[0].slice(8)));
-    })) return bad;
-    var observed = new Set(), selectedCounts = {pytest:0,'real-postgres':0};
-    for (var f = 0; f < req.test_files.length; f++) {
-      var file = req.test_files[f], result = metric.files[file];
-      if (!exactKeys(result, ['job','job_id','passed_nodes','passed_count']) ||
-          ['pytest','real-postgres'].indexOf(result.job) < 0 || result.job_id !== metric.required_jobs[result.job] ||
-          !id(result.passed_count) || !Array.isArray(result.passed_nodes) || result.passed_nodes.length !== result.passed_count ||
-          !result.passed_nodes.every(function (node) { return text(node) && node.indexOf(file.slice(8) + '::') === 0 &&
-            node.length > file.slice(8).length + 2 && !/[\r\n\x00]/.test(node) && !observed.has(node) && (observed.add(node), true); })) return bad;
-      selectedCounts[result.job] += result.passed_count;
+        !sameList(req.test_files, req.test_files.slice().sort())) return bad;
+    var sourceOnly = exactKeys(metric, ['head_sha','work_tree_sha','contract_sha256']);
+    if (sourceOnly) {
+      if (copy || b.packet_id === 1229 || correctionCopyPin(b.task_id) ||
+          metric.head_sha !== b.work_sha || metric.work_tree_sha !== i.work_tree_sha ||
+          !hex.test(metric.contract_sha256)) return bad;
+    } else {
+      if (!exactKeys(metric, ['kind','method','verifier','measured','outcome','pending','head_sha','reason','work_tree_sha',
+            'workflow_path','workflow_blob','contract_sha256','run_id','run_attempt','event','required_jobs','checkouts','jobs','files'].concat(copy ? ['verification_copy'] : [])) ||
+          metric.kind !== 'pass_fail' || metric.method !== req.method || metric.verifier !== req.verifier ||
+          metric.measured !== 'pass' || metric.outcome !== 'ci_tests_passed' || metric.pending !== false || metric.reason !== null ||
+          metric.head_sha !== b.work_sha || metric.work_tree_sha !== i.work_tree_sha || metric.workflow_path !== req.workflow_path ||
+          metric.workflow_blob !== req.workflow_blob || !hex.test(metric.contract_sha256) || !id(metric.run_id) || !id(metric.run_attempt) ||
+          ['pull_request','push','workflow_dispatch'].indexOf(metric.event) < 0 ||
+          !exactKeys(metric.required_jobs, CODE_REVIEW_JOBS) || !Object.values(metric.required_jobs).every(id) ||
+          new Set(Object.values(metric.required_jobs)).size !== CODE_REVIEW_JOBS.length ||
+          !exactKeys(metric.checkouts, CODE_REVIEW_JOBS) ||
+          !exactKeys(metric.jobs, ['pytest','real-postgres']) || !exactKeys(metric.files, req.test_files)) return bad;
+      if (correctionCopyPin(b.task_id) && (b.packet_id !== 1229 || !copy)) return bad;
+      if (copy && !validCopyInput(i)) return bad;
+      var testedTree = copy ? metric.verification_copy.tested_tree_sha : i.work_tree_sha;
+      if (!CODE_REVIEW_JOBS.every(function (name) {
+        var checkout = metric.checkouts[name];
+        return exactKeys(checkout, ['name','job_id','checkout_sha','checkout_tree_sha','log_sha256']) &&
+          checkout.name === name && checkout.job_id === metric.required_jobs[name] && sha.test(checkout.checkout_sha) &&
+          checkout.checkout_tree_sha === testedTree && (!copy || checkout.checkout_sha === metric.verification_copy.tested_sha) &&
+          hex.test(checkout.log_sha256);
+      })) return bad;
+      var countKeys = ['passed','failed','error','skipped','xfailed','xpassed','deselected','warning','rerun',
+        'subtests passed','subtests failed','subtests skipped','subtests xfailed','subtests xpassed'];
+      if (!['pytest','real-postgres'].every(function (name) {
+        var job = metric.jobs[name], checkout = metric.checkouts[name];
+        var account = copy && name === 'pytest';
+        return exactKeys(job, ['job_id','checkout_sha','checkout_tree_sha','collected','counts','log_sha256'].concat(account ? ['accounting'] : [])) &&
+          job.job_id === metric.required_jobs[name] && sha.test(job.checkout_sha) && job.checkout_tree_sha === testedTree &&
+          ['job_id','checkout_sha','checkout_tree_sha','log_sha256'].every(function (key) { return job[key] === checkout[key]; }) &&
+          Number.isSafeInteger(job.collected) && job.collected >= 0 && hex.test(job.log_sha256) &&
+          job.counts && typeof job.counts === 'object' && !Array.isArray(job.counts) && Object.keys(job.counts).length > 0 &&
+          Object.keys(job.counts).every(function (k) { return countKeys.indexOf(k) >= 0 && Number.isSafeInteger(job.counts[k]) && job.counts[k] >= 0; }) &&
+          (!account || validCopyAccounting(job, req.test_files[0].slice(8)));
+      })) return bad;
+      var observed = new Set(), selectedCounts = {pytest:0,'real-postgres':0};
+      for (var f = 0; f < req.test_files.length; f++) {
+        var file = req.test_files[f], result = metric.files[file];
+        if (!exactKeys(result, ['job','job_id','passed_nodes','passed_count']) ||
+            ['pytest','real-postgres'].indexOf(result.job) < 0 || result.job_id !== metric.required_jobs[result.job] ||
+            !id(result.passed_count) || !Array.isArray(result.passed_nodes) || result.passed_nodes.length !== result.passed_count ||
+            !result.passed_nodes.every(function (node) { return text(node) && node.indexOf(file.slice(8) + '::') === 0 &&
+              node.length > file.slice(8).length + 2 && !/[\r\n\x00]/.test(node) && !observed.has(node) && (observed.add(node), true); })) return bad;
+        selectedCounts[result.job] += result.passed_count;
+      }
+      if (['pytest','real-postgres'].some(function (name) { return selectedCounts[name] > metric.jobs[name].collected ||
+        selectedCounts[name] > (metric.jobs[name].counts.passed || 0); })) return bad;
     }
-    if (['pytest','real-postgres'].some(function (name) { return selectedCounts[name] > metric.jobs[name].collected ||
-      selectedCounts[name] > (metric.jobs[name].counts.passed || 0); })) return bad;
     if (!exactKeys(i.scope, ['verdict','reason','paths','head_sha','base','files_in_scope_sha256']) ||
         i.scope.verdict !== 'in_scope' || i.scope.reason !== null || !Array.isArray(i.scope.paths) || i.scope.paths.length !== 0 ||
         i.scope.head_sha !== b.work_sha || i.scope.base !== 'main' || i.scope.files_in_scope_sha256 !== b.scope_sha256 ||
@@ -1804,7 +1811,9 @@
     if (currentSources.size !== req.test_files.length || !req.test_files.every(function (file) { return currentSources.has(file); })) return bad;
     if (!exactKeys(d, ['input','system','prompt','reviewers','approved_total_usd','expiry','call_limit',
         'automatic_retries','synthesis_vendor_allowed','provider_hard_cost_cap_enforced']) ||
-        !documentSameJSON(d.input, i) || (copy ? !text(d.system) : d.system !== CODE_REVIEW_SYSTEM) || !text(d.prompt) ||
+        !documentSameJSON(d.input, i) || (copy ? !text(d.system) : d.system !== (sourceOnly ?
+          CODE_REVIEW_SYSTEM.replace("the server's measured CI evidence",
+            "the test source. CI is checked separately before VERIFY. Never assume it passed") : CODE_REVIEW_SYSTEM)) || !text(d.prompt) ||
         !documentSameJSON(d.reviewers, p.reviewers) || d.approved_total_usd !== r.approved_total_usd || d.expiry !== r.expiry ||
         d.call_limit !== 1 || d.automatic_retries !== false || d.synthesis_vendor_allowed !== false || d.provider_hard_cost_cap_enforced !== false) return bad;
     return null;
@@ -1874,7 +1883,8 @@
     line('Independent reviewer: ' + p.reviewer_vendor + ' · ' + p.reviewers[0].model + '. The work was produced by ' + input.binding.execute_vendor + '.');
     line('Approved exposure: US$' + p.rail.approved_total_usd + ' for one paid review. The provider does not enforce a hard spending cap.');
     line('Approve by ' + new Date(p.rail.expiry).toLocaleString() + ' local time. No automatic retry or extra synthesis call. This approval does not merge or deploy the change.');
-    line('The complete source, original request and test evidence below will be sent to the named model provider. This page does not establish its data residency or retention policy.');
+    if (!input.metric.run_id) line('Source review only. Test results are outstanding. VERIFY still requires the signed checks. The reviewer receives the original request, source and test code.');
+    else line('The complete source, original request and test evidence below will be sent to the named model provider. This page does not establish its data residency or retention policy.');
     if (input.metric.verification_copy) {
       var copy = input.metric.verification_copy;
       line('Athena reports the selected tests passed on a separate verification copy (' + copy.tested_sha.slice(0,12) +
@@ -1890,7 +1900,7 @@
         'BEFORE\n' + (file.before ? file.before.content : '[absent]') + '\nAFTER\n' + (file.after ? file.after.content : '[absent]'));
     });
     input.test_sources.forEach(function (file) { detail(file.path + ' — complete selected test source (unchanged)', file.source.content); });
-    detail('Measured CI run, tested tree and selected test cases', JSON.stringify(input.metric, null, 2));
+    detail(input.metric.run_id ? 'Measured CI run, tested tree and selected test cases' : 'Source tree and required test contract', JSON.stringify(input.metric, null, 2));
     detail('Complete instructions and source material sent to the reviewer', d.system + '\n\n' + d.prompt);
     detail('Exact consent proposal', operation.proposal_json);
     addReviewAction(box, 'Approve one independent code review');
