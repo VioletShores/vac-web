@@ -3872,6 +3872,7 @@ test('one decision authorises the stated private lifecycle through three scoped 
   const preview=ownerPlan(),{h}=researchHarness(preview);
   h.window.VACVaultHandoff.onVerified(FULL);offerResearch(h,preview);await settleResearch(h);
   assert.match(allText(h.byId.vacCanonicalResearch),/one correction before independent review/);
+  assert.match(allText(h.byId.vacCanonicalResearch),/restart the worker once only if the first attempt failed before review and published no change/);
   assert.match(allText(h.byId.vacCanonicalResearch),/private owner service/);
   assert.equal(h.fetches.length,0);
   const approve=h.byId.vacCanonicalResearchConfirm.listeners.click;

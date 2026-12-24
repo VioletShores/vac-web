@@ -2322,6 +2322,7 @@
       line(limits.repo + ' · ' + limits.branch + ' → main');
       line('One worker attempt and at most one correction before independent review, for the listed files only. Each attempt has up to ' +
         limits.turns_per_attempt + ' turns and ' + limits.seconds_per_attempt + ' seconds. Existing spending limits apply.');
+      line('A retry can restart the worker once only if the first attempt failed before review and published no change. Other stops still apply.');
       line('After independent approval and passing checks, Athena may issue one permit to merge exactly the verified revision and deploy that result once to the private owner service.');
       line('No wider rollout, additional review, future packet or standing access. If the scope changes or this authority expires, Athena must stop.');
       detail('Exact conditional authority', operation.lifecycle.json);
