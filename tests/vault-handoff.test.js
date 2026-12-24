@@ -3855,3 +3855,49 @@ test('reject unbound or enlarged independent authority',async()=>{
   v.review_delegation.nonce=researchSHA(v.review_delegation.json);
   await researchRefusal(v);
 });
+
+function ownerPlan(change=()=>{}) {
+  const preview=bundle(), signed=JSON.parse(preview.review_delegation.json);
+  const plan={...signed,kind:'north_star_owner_lifecycle_v1',review_nonce:preview.review_delegation.nonce,
+    bounds:{version:1,scope_sha256:'c'.repeat(64),repo:'VioletShores/athena',branch:'task-m2-safe-test',
+      files:signed.bounds.files,attempts:1,corrections:1,seconds_per_attempt:900,turns_per_attempt:5,
+      reviews:1,merges:1,base:'main',deployments:1,target:'private_owner',ttl_seconds:3600}};
+  change(plan);
+  const json=researchFixtureJSON(plan);
+  preview.lifecycle_delegation={json,nonce:researchSHA(json)};
+  return preview;
+}
+
+test('one decision authorises the stated private lifecycle through three scoped proofs',async()=>{
+  const preview=ownerPlan(),{h}=researchHarness(preview);
+  h.window.VACVaultHandoff.onVerified(FULL);offerResearch(h,preview);await settleResearch(h);
+  assert.match(allText(h.byId.vacCanonicalResearch),/one correction before independent review/);
+  assert.match(allText(h.byId.vacCanonicalResearch),/private owner service/);
+  assert.equal(h.fetches.length,0);
+  const approve=h.byId.vacCanonicalResearchConfirm.listeners.click;
+  approve();approve();await flush();await flush();await flush();await flush();
+  assert.equal(h.fetches.length,3);
+  assert.deepEqual(h.fetches[1].body.handoff,{audience:'athena:l0:critic-review',nonce:preview.review_delegation.nonce});
+  const third=h.fetches[2].body;
+  assert.equal(third.owner_lifecycle_nonce,preview.lifecycle_delegation.nonce);
+  assert.equal(third.context.release,'owner-only:plan:'+preview.lifecycle_delegation.nonce);
+  assert.equal(third.authorising_session_token,FULL.session_token);
+  assert.equal(third.max_depth,0);
+  assert.deepEqual(third.constraints,{north_star:third.owner_lifecycle_nonce});
+  assert.deepEqual(third.actions,['execute','correct','merge','deploy_owner']);
+  const messages=h.posted.filter(x=>x.m.type==='vac-vault-handoff');
+  assert.equal(messages.length,1);
+  assert.equal(messages[0].m.lifecycle_assertion,JWT);
+  assert.ok(!JSON.stringify(h.posted).includes(FULL.session_token));
+});
+test('no consent for a changed plan, missing review, different destination or expanded actions',async()=>{
+  for(const change of [p=>p.review_nonce='f'.repeat(64),p=>p.intent+=' changed',
+    p=>p.packet_id++,p=>p.bounds.files=['backend/extra.py'],p=>p.bounds.corrections++,
+    p=>p.bounds.merges++,p=>p.bounds.deployments++,p=>p.bounds.base='other',
+    p=>p.bounds.ttl_seconds++,p=>p.bounds.target='public',p=>p.bounds.unrelated=true]){
+    await researchRefusal(ownerPlan(change));
+  }
+  const v=ownerPlan();delete v.review_delegation;await researchRefusal(v);
+  const mismatch=ownerPlan();mismatch.lifecycle_delegation.nonce='a'.repeat(64);
+  await researchRefusal(mismatch,'vac_projection_digest_mismatch');
+});
