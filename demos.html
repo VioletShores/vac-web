@@ -4,8 +4,8 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <meta name="theme-color" content="#0D1117">
-<title>VAC — Live demos</title>
-<meta name="description" content="Live VAC Protocol demos: start with the approval you already give, then see signed human decisions in water and pharma.">
+<title>VAC Protocol — Example workflows</title>
+<meta name="description" content="Explore illustrative approvals and see where an optional identity check calls a verification service.">
 <style>
 :root{--bg:#0D1117;--surface:#161B22;--border:#30363D;--t1:#F0F6FC;--t2:#C9D1D9;--t3:#8B949E;--purple:#7C6FF0;--teal:#2DD4BF;--amber:#D29922;--font:'Inter',-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;--mono:'JetBrains Mono','SF Mono',ui-monospace,monospace;}
 *{box-sizing:border-box;margin:0;padding:0}
@@ -30,34 +30,44 @@ h2{color:var(--t1);font-size:20px;margin:44px 0 14px}
 .tag.live{color:var(--teal);border-color:rgba(45,212,191,.35)}
 footer{margin-top:60px;font-size:13px;color:var(--t3);border-top:1px solid var(--border);padding-top:16px}
 @media(prefers-reduced-motion:reduce){.card{transition:none}}
+.top a{display:inline-flex;align-items:center;gap:8px;min-height:48px;color:var(--t1)}
+.grid{grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr))}
+.card .go{color:var(--teal)}
+a:focus-visible,.card:focus-visible{outline:3px solid var(--teal);outline-offset:3px}
 </style>
 </head>
 <body>
 <div class="wrap">
-  <div class="top"><a class="brand" href="/">VAC Protocol</a><a href="/p/capabilities-226cb031f36e.html" style="color:var(--teal);font-size:14px">Capability map →</a></div>
-  <p class="eyebrow">Live demos</p>
-  <h1>See a human decision signed, then checked by anyone.</h1>
-  <p class="lede">Start with the approval you already give. Then see the same signed receipt at work in water and pharma.</p>
+  <header class="top"><a class="brand" href="/"><img src="/branding/vac-logo-icon-dark.png" alt="" width="36" height="36">VAC Protocol</a><a href="/#architecture">Architecture</a></header>
+  <main>
+  <h1>Explore an approval from request to receipt.</h1>
+  <p class="lede">Open an example to read the decision and see who can approve it. The scenarios use illustrative data. A verification step can call the identity service and request camera or microphone access if you choose to start it.</p>
 
   <h2>Start here</h2>
   <div class="grid">
-    <a class="card lead" href="/decision-receipt"><span class="tag new">Preview</span><h3>Start with an email approval</h3><p>Forward an approval, confirm it was really you, get a receipt anyone can check. Nothing to install.</p><span class="go">Try it →</span></a>
+    <a class="card lead" href="/decision-receipt"><span class="tag new">Web preview</span><h3>Review an approval receipt</h3><p>Read a sample approval and see where a person confirms it. Forwarded-email intake is in development.</p><span class="go">Open approval preview →</span></a>
   </div>
 
   <h2>By sector</h2>
   <div class="grid">
-    <a class="card" href="/trusted-water-demo"><span class="tag live">Live</span><h3>Water utility</h3><p>An AI-proposed network change, approved by a named engineer and sealed.</p><span class="go">Open →</span></a>
-    <a class="card" href="/pharma-demo.html"><span class="tag live">Live</span><h3>Pharmaceutical quality</h3><p>A deviation reviewed and a release decision sealed by the qualified person. Representative scenario.</p><span class="go">Open →</span></a>
-    <a class="card" href="/retrofit-console.html"><span class="tag live">Live</span><h3>Set it up for your system</h3><p>Pick the decisions to protect and who may make them, in five steps.</p><span class="go">Open →</span></a>
+    <a class="card" href="/trusted-water-demo"><span class="tag">Illustrative workflow</span><h3>Water utility</h3><p>An AI-proposed network change, approved by a named engineer and sealed.</p><span class="go">Open →</span></a>
+    <a class="card" href="/pharma-demo.html"><span class="tag">Illustrative workflow</span><h3>Pharmaceutical quality</h3><p>A deviation reviewed and a release decision sealed by the qualified person. Representative scenario.</p><span class="go">Open →</span></a>
+    <a class="card" href="/retrofit-console.html"><span class="tag">Illustrative workflow</span><h3>Explore the governance console</h3><p>Pick the decisions to protect and who may make them, in five steps.</p><span class="go">Open →</span></a>
   </div>
 
-  <h2>Also running</h2>
+  <h2>More examples</h2>
   <div class="grid">
+    <a class="card" href="/demo"><span class="tag">Interactive rehearsal</span><h3>Control loop</h3><p>Try four local steps. See evidence qualify a workflow for shadow mode and a changed notice return it to human review. A separate service exercise records fictional ratings.</p><span class="go">Open control loop →</span></a>
     <a class="card" href="/financial-demo"><h3>Financial advice sign-off</h3><p>The adviser re-verifies before a recommendation is sealed.</p><span class="go">Open →</span></a>
     <a class="card" href="/tribunal-demo"><h3>Tribunal and legal</h3><p>Release conditions sealed by the person with authority.</p><span class="go">Open →</span></a>
     <a class="card" href="/clinical-demo"><h3>Clinical reporting</h3><p>A radiology report signed off by the reporting clinician.</p><span class="go">Open →</span></a>
   </div>
-  <footer>Scenario data in these demos is illustrative and labelled as such. Receipts are real, signed demo tokens against the VAC production backend. VAC Protocol · patent pending.</footer>
+  <h2>Identity verification</h2>
+  <div class="grid">
+    <a class="card" href="/auth"><span class="tag">Service entry</span><h3>Open VAC Verify</h3><p>Use this entry when you intend to start an identity check. Follow the consent and device prompts on the verification page.</p><span class="go">Open verification →</span></a>
+  </div>
+  </main>
+  <footer>VAC Protocol · Violet Shores Pty Ltd</footer>
 </div>
 <script>try{navigator.sendBeacon&&navigator.sendBeacon('https://api.athenapilot.ai/v1/telemetry/view',JSON.stringify({page:location.pathname}))}catch(e){}</script>
 </body>
