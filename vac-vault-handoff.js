@@ -1626,6 +1626,14 @@
   // and EXECUTE hashes. No fallback to the earlier query or ordinary code.
   var QUERY_REPAIR_COPY_PIN = '26ea976a356a0ad7c299e31f973a4dd5097de38fd9b9e88469837504644e9e67';
   var COPY_PIN = '8f81dbae2abc4874f69163736ffe84518b5ab229f937039c0e5140710fe047d4';
+  // Each corrected revision requires its own complete, immutable projection.
+  // A new task can never inherit the earlier worker's verification copy.
+  var QUERY_CHALLENGE_COPY_PIN = '30b63813e47bde2b1bdb1529cfc3e91f369d2a277c97e4d65ea764de840fd503';
+  function correctionCopyPin(task) {
+    if (task === 4055) return QUERY_REPAIR_COPY_PIN;
+    if (task === 4056) return QUERY_CHALLENGE_COPY_PIN;
+    return null;
+  }
   function validCopyInput(i) {
     var b = i.binding, m = i.metric, c = m.verification_copy, context = i.review_context;
     var files = i.changed_files.map(function (f) { return f.path; });
@@ -1727,7 +1735,7 @@
         new Set(Object.values(metric.required_jobs)).size !== CODE_REVIEW_JOBS.length ||
         !exactKeys(metric.checkouts, CODE_REVIEW_JOBS) ||
         !exactKeys(metric.jobs, ['pytest','real-postgres']) || !exactKeys(metric.files, req.test_files)) return bad;
-    if (b.task_id === 4055 && (b.packet_id !== 1229 || !copy)) return bad;
+    if (correctionCopyPin(b.task_id) && (b.packet_id !== 1229 || !copy)) return bad;
     if (copy && !validCopyInput(i)) return bad;
     var testedTree = copy ? metric.verification_copy.tested_tree_sha : i.work_tree_sha;
     if (!CODE_REVIEW_JOBS.every(function (name) {
@@ -1828,10 +1836,11 @@
         plan_scope:context.plan_scope, earlier_objections:context.earlier_objections,
         system:researchNodeScalar(v.disclosure.system)
       };
-      if (p.input.binding.task_id === 4055) {
+      var correction = correctionCopyPin(p.input.binding.task_id);
+      if (correction) {
         projection.plan_hash = binding.plan_hash;
         projection.execute_hash = binding.execute_hash;
-        pin = QUERY_REPAIR_COPY_PIN;
+        pin = correction;
       }
       checks.push([researchWriteNode(researchNodeObject(projection), false), pin]);
     }

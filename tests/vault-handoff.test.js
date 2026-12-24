@@ -188,6 +188,7 @@ function copyHarnessOptions(v=copyFixture(), query=false, repair=false) {
     earlier_objections:i.review_context.earlier_objections,system:v.disclosure.system,
     ...(repair ? {plan_hash:b.plan_hash,execute_hash:b.execute_hash} : {})
   })).digest('hex');
+  if(repair && b.task_id===4056) return {source:SRC.replace(/var QUERY_CHALLENGE_COPY_PIN = [^;]+;/,"var QUERY_CHALLENGE_COPY_PIN = '"+pin+"';")};
   if(repair) return {source:SRC.replace(/var QUERY_REPAIR_COPY_PIN = [^;]+;/,"var QUERY_REPAIR_COPY_PIN = '"+pin+"';")};
   if(query) return {source:SRC.replace(/var QUERY_COPY_PIN = [^;]+;/,"var QUERY_COPY_PIN = '"+pin+"';")};
   return {source:SRC.replace(/var COPY_PIN = '[a-f0-9]{64}'/,"var COPY_PIN = '"+pin+"'")};
@@ -218,9 +219,9 @@ function queryCopyFixture() {
   i.review_context.earlier_objections=['Check final underscores in query values.'];
   return bindCodeFixture(v);
 }
-function repairCopyFixture() {
+function repairCopyFixture(task=4055) {
   const v=queryCopyFixture(), i=v.proposal.input;
-  i.binding.task_id=i.metric.verification_copy.task_id=v.proposal.rail.task_id=4055;
+  i.binding.task_id=i.metric.verification_copy.task_id=v.proposal.rail.task_id=task;
   return bindCodeFixture(v);
 }
 test('query correction requires its separate pin and stops at explicit consent',async()=>{
@@ -257,6 +258,49 @@ test('query correction cannot use another packet or the ordinary no-copy path',a
   const v=codeFixture(),i=v.proposal.input;
   i.binding.packet_id=1229;
   i.binding.task_id=v.proposal.rail.task_id=4055;
+  await codeRefusal(bindCodeFixture(v),undefined,opt);
+});
+test('counterexample correction requires its own projection and explicit owner confirmation',async()=>{
+  const v=repairCopyFixture(4056);
+  await codeRefusal(v,copyMismatch);
+  await codeRefusal(v,copyMismatch,copyHarnessOptions(v,true));
+  await codeRefusal(v,copyMismatch,copyHarnessOptions(repairCopyFixture(),true,true));
+  const opt=copyHarnessOptions(v,true,true);
+  await codeRefusal(repairCopyFixture(),copyMismatch,opt);
+  const {h}=codeHarness(v,opt);
+  h.window.VACVaultHandoff.onVerified(FULL);offerCode(h,v);await settleCode(h);
+  assert.ok(h.byId.vacDocumentReviewConfirm);
+  assert.match(allText(h.byId.vacDocumentReview),/excluded from delivery/);
+  assert.equal(h.fetches.length,0);
+  h.byId.vacDocumentReviewConfirm.listeners.click();await flush();await flush();
+  assert.equal(h.fetches.length,1);
+  assert.equal(h.fetches[0].body.handoff.nonce,v.nonce);
+  assert.deepEqual(h.fetches[0].body.actions,['critic_review']);
+});
+test('counterexample correction rejects changed PLAN, EXECUTE, work, copy, run and disclosure',async()=>{
+  const opt=copyHarnessOptions(repairCopyFixture(4056),true,true);
+  for(const change of [
+    (v,i,m)=>i.binding.task_id=m.verification_copy.task_id=v.proposal.rail.task_id=4055,
+    (v,i,m)=>i.binding.plan_hash=v.proposal.rail.plan_hash='7'.repeat(64),
+    (v,i,m)=>i.binding.execute_hash=v.proposal.rail.execute_hash='8'.repeat(64),
+    (v,i,m)=>i.work_tree_sha=m.work_tree_sha='f'.repeat(40),
+    (v,i,m)=>m.run_id++,
+    (v,i,m)=>m.verification_copy.fixture_changes['fixtures/package-lock.json'].after='2'.repeat(40),
+    (v,i,m)=>i.review_context.earlier_objections=['unrelated'],
+    v=>v.disclosure.system+=' extra'
+  ]){
+    const v=repairCopyFixture(4056),i=v.proposal.input;
+    change(v,i,i.metric);await codeRefusal(bindCodeFixture(v),copyMismatch,opt);
+  }
+});
+test('counterexample correction cannot use another packet or ordinary no-copy review',async()=>{
+  const opt=copyHarnessOptions(repairCopyFixture(4056),true,true);
+  const other=repairCopyFixture(4056);
+  other.proposal.input.binding.packet_id=1227;
+  await codeRefusal(bindCodeFixture(other),undefined,opt);
+  const v=codeFixture(),i=v.proposal.input;
+  i.binding.packet_id=1229;
+  i.binding.task_id=v.proposal.rail.task_id=4056;
   await codeRefusal(bindCodeFixture(v),undefined,opt);
 });
 test('query copy verifies only its own projection and discloses both trees and every test-only file',async()=>{
