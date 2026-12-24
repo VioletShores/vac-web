@@ -662,7 +662,8 @@ async function scopedPage({pathname='/grant',search='?review=4049',level='full',
     const fetch = async (url,options={}) => {
         calls.push({url,method:options.method||'GET',body:options.body&&JSON.parse(options.body)});
         if (lost && url.includes('/by-vat')) throw Error('offline.credential.only');
-        const payload = url.includes('merge-candidates') ? candidate : url.includes('vat/issue') ? issue : receipt;
+        if (lost === 'candidate' && url.includes('verified-merge')) throw Error('unavailable');
+        const payload = url.includes('merge-candidates') || url.includes('verified-merge') ? candidate : url.includes('vat/issue') ? issue : receipt;
         return {ok:true,json:async()=>payload};
     };
     new Function('window','document','VAC','localStorage','fetch','setTimeout',source)(
@@ -701,12 +702,10 @@ test('owner release retains full ceremony and returns to this decision, without 
     assert.equal(gated.calls.length,0);
     gated.ui.startCeremonyBtn.click();
     assert.equal(gated.location.href,'/auth?return=%2Fgrant%3Freview%3D4049');
-    for (const route of [{search:''},{search:'?review=4048'}]) {
-        const other = await scopedPage(route);
-        assert.equal(other.calls.length,0);
-        assert.ok(other.ui.mintBtn);
-        assert.equal(other.ui.ownerMint,undefined);
-    }
+    const other = await scopedPage({search:''});
+    assert.equal(other.calls.length,0);
+    assert.ok(other.ui.mintBtn);
+    assert.equal(other.ui.ownerMint,undefined);
     for (const route of [{pathname:'/grant.html'},{search:'?review=4049&review=8'},{search:'?review=4049&extra=true'}]) {
         const ambiguous = await scopedPage(route);
         assert.equal(ambiguous.calls.length,0);
@@ -769,28 +768,55 @@ test('owner release requires separate mint and grant clicks for exactly one revi
     assert.match(html,/\.owner-merge .*:active/);
 });
 
-// The production coordinates are fixed at publication. Substitute only this
-// synthetic release in the in-memory test page, never in the shipped source.
+// The server supplies all coordinates except the selected task. Exercise the
+// actual page, including its strict interpretation of that server response.
 const queryRelease={packet:1229,task:4567,pr:3456,receipt:8765,repo:single.repo,
-    name:'query-test',sha:'a'.repeat(40),base:'b'.repeat(40),release:'owner-only:1229:3456:4567'};
+    name:'query-test',sha:'a'.repeat(40),base:'b'.repeat(40),
+    release:'owner-only:1229:3456:4567:'+'a'.repeat(40)+':'+'b'.repeat(40)+':8765'};
 function queryPage(options={},change=()=>{}){
     const q=queryRelease;
-    const source=src.replace(/var QUERY_RELEASE = [^;]+;/,
-        'var QUERY_RELEASE = Object.freeze('+JSON.stringify(q)+');');
-    return scopedPage({source,search:'?review='+q.task,...options,edit:({candidate,issue,receipt})=>{
-        Object.assign(candidate.candidates[0],{name:q.name,sha:q.sha,task_id:q.task,pr:q.pr,
+    return scopedPage({search:'?review='+q.task,...options,edit:({candidate,issue,receipt})=>{
+        Object.assign(candidate.candidates[0],{name:q.name,sha:q.sha,packet_id:q.packet,task_id:q.task,pr:q.pr,
             base_sha:q.base,conditions:q.release,gates:{status:'passed',receipt_id:q.receipt}});
         issue.claims.vac_context.release=q.release;
         Object.assign(receipt.permit,{task_id:q.task,conditions:q.release,branches:[{name:q.name,sha:q.sha}]});
-        change(candidate.candidates[0],issue,receipt.permit);
+        change(candidate.candidates[0],issue,receipt.permit,candidate);
     }});
 }
 test('the reviewed query task never falls back to a broad grant while its PR is pending',async()=>{
-    const source=src.replace(/var QUERY_TASK = [^;]+;/,'var QUERY_TASK = 4567;')
-        .replace(/var QUERY_RELEASE = [^;]+;/,'var QUERY_RELEASE = null;');
-    const {ui,calls}=await scopedPage({source,search:'?review=4567'});
-    assert.equal(calls.length,0);assert.equal(ui.mintBtn,undefined);
-    assert.equal(ui.ownerMint,undefined);assert.match(ui.stage.innerHTML,/Reopen task #4567/);
+    for (const task of [4048,4051,4056,4567]) {
+        const {ui,calls}=await scopedPage({search:'?review='+task});
+        assert.equal(calls.length,1);assert.equal(ui.mintBtn,undefined);
+        assert.equal(ui.ownerMint,undefined);assert.ok(ui.stage.innerHTML.includes('Reopen task #'+task));
+    }
+    const lost=await queryPage({lost:'candidate'});
+    assert.equal(lost.calls.length,1);assert.equal(lost.ui.mintBtn,undefined);
+    assert.equal(lost.ui.ownerMint,undefined);assert.match(lost.ui.stage.innerHTML,/Reopen task #4567/);
+});
+test('ambiguous selectors never start a ceremony or open the fleet',async()=>{
+    for (const search of ['?review=', '?review=0', '?review=+1', '?review=-5','?review=1.5',
+        '?review=04567','?review=1e3','?review=9007199254740992','?review=%34','?review=4567&',
+        '?review=4567&review=4567','?review=4567&sha=other','?revie%77=4567','?review']) {
+        const {ui,calls}=await queryPage({search,level:'quick'});
+        assert.equal(calls.length,0);assert.equal(ui.mintBtn,undefined);
+        assert.equal(ui.startCeremonyBtn,undefined);assert.match(ui.stage.innerHTML,/Reopen task/);
+    }
+    assert.equal(fs.readFileSync(path.join(__dirname,'..','verified-merge-v1.txt'),'utf8').trim(),'owner-verified-merge-v1');
+});
+test('verified task requires exactly one fresh, scoped and passing candidate before mint',async()=>{
+    for (const edit of [
+        (r,i,p,d)=>d.candidates.push(r), (r,i,p,d)=>d.candidates=[], (r,i,p,d)=>d.stale=true,
+        (r,i,p,d)=>d.repo='other', r=>r.repo='other', r=>r.ready=false, r=>r.mergeable=false,
+        r=>r.base='staging', r=>r.gates.status='queued', r=>r.gates=null, r=>r.name='main',
+        r=>r.name='<img>', r=>r.name='../query', r=>r.name='query.lock',r=>r.name='',
+        r=>r.packet_id='1229', r=>r.task_id=4568, r=>r.sha='a'.repeat(39),
+        r=>r.packet_id=1230, r=>r.pr=3457, r=>r.gates.receipt_id=8766, r=>r.sha='b'.repeat(40),
+        r=>r.conditions='owner-only:1229:3456:4567'
+    ]) {
+        const {ui,calls}=await queryPage({},edit);
+        assert.equal(calls.length,1);assert.equal(ui.ownerMint,undefined);assert.equal(ui.mintBtn,undefined);
+        assert.doesNotMatch(ui.stage.innerHTML,/<img>/);
+    }
 });
 test('one new owner-only release returns to the matched task and grants exactly its original work',async()=>{
     const gated=await queryPage({level:'quick'});
@@ -805,7 +831,8 @@ test('one new owner-only release returns to the matched task and grants exactly 
     assert.match(ui.stage.innerHTML,/Verification receipt.*#8765/);
     assert.match(ui.stage.innerHTML,/document-review\/4567/);
     assert.doesNotMatch(ui.stage.innerHTML,/4049|2323|1227|candidate-checkbox/);
-    assert.equal(calls.length,1);assert.match(calls[0].url,/merge-candidates.*review=4567$/);
+    assert.match(ui.stage.innerHTML,/excludes deployment, future grants and all other merges/);
+    assert.equal(calls.length,1);assert.equal(calls[0].url,'https://api.athenapilot.ai/v1/owner/verified-merge/4567');
     await ui.ownerMint.click();assert.equal(calls[1].body.context.release,queryRelease.release);
     assert.equal(calls[1].body.max_depth,0);assert.equal(calls[1].body.expiry_seconds,1800);
     await Promise.all([ui.ownerGrant.click(),ui.ownerGrant.click()]);
@@ -825,13 +852,33 @@ test('the query release cannot use an earlier branch, gate, grant or return URL'
     }
     for(const edit of [r=>r.name=single.name,r=>r.sha=single.sha,r=>r.task_id=4049,
         r=>r.pr=2323,r=>r.gates.receipt_id=2664,r=>r.conditions=single.release,r=>r.base_sha='e'.repeat(40)]){
-        const p=await queryPage({},edit);assert.equal(p.calls.length,1);assert.equal(p.ui.ownerMint.click,undefined);
+        const p=await queryPage({},edit);assert.equal(p.calls.length,1);assert.equal(p.ui.ownerMint,undefined);
     }
     const badRoot=await queryPage({},(r,i)=>i.claims.vac_context.release=single.release);
     await badRoot.ui.ownerMint.click();assert.ok(badRoot.ui.ownerGrant.disabled);
     const badPermit=await queryPage({},(r,i,p)=>p.task_id=4049);
     await badPermit.ui.ownerMint.click();await badPermit.ui.ownerGrant.click();
     assert.match(badPermit.ui.ownerGrant.textContent,/unconfirmed/);
+});
+
+test('a different verified task binds its own signed scope and never retries a lost receipt',async()=>{
+    const release='owner-only:1362:4555:5324:'+'c'.repeat(40)+':'+'d'.repeat(40)+':8902';
+    const {ui,calls}=await queryPage({search:'?review=5324',lost:true},(r,i)=>{
+        Object.assign(r,{task_id:5324,packet_id:1362,pr:4555,sha:'c'.repeat(40),base_sha:'d'.repeat(40),
+            name:'task-m2-abcdef-unicode-formatter',conditions:release,gates:{status:'passed',receipt_id:8902}});
+        i.claims.vac_context.release=release;
+    });
+    assert.equal(ui.packetLabel.textContent,'Athena · Packet #1362');
+    assert.match(ui.stage.innerHTML,/Merge the verified change/);
+    assert.doesNotMatch(ui.stage.innerHTML,/WhatsApp|underscores/);
+    assert.equal(calls.length,1);
+    await ui.ownerMint.click();
+    assert.equal(calls.length,2);
+    assert.equal(calls[1].body.context.release,release);
+    await ui.ownerGrant.click();await ui.ownerGrant.click();
+    assert.equal(calls.length,3);assert.equal(calls[2].body.conditions,release);
+    assert.match(ui.ownerGrant.textContent,/unconfirmed/);
+    assert.equal(ui.ownerReturn.hidden,false);
 });
 
 test('owner release refuses stale, wrong, ambiguous or unready candidates before mint', async()=>{
