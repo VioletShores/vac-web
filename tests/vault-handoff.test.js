@@ -3826,3 +3826,32 @@ test('source-only review refuses false evidence, historical correction and chang
     const v=pendingReview();change(v.proposal.input);await codeRefusal(bindCodeFixture(v));
   }
 });
+
+function bundle() {
+  const v=researchFixture(),p=v.proposal,b=p.binding;
+  const json=researchFixtureJSON({kind:'north_star_independent_review_v1',research_nonce:v.nonce,packet_id:b.packet_id,
+    plan_hash:b.plan_hash,tenant_id:b.tenant_id,actor:p.actor,intent:'Fix output',condition:'Preserve inputs',
+    accept_before:p.terms.expiry,bounds:{version:1,files:['backend/report.py','backend/tests/test_report.py'],
+    providers:['google','openai','xai'],calls:1,usd:'1.00',max_bytes:262144,ttl_seconds:3600,retries:0,release:false,scope_sha256:'1'.repeat(64)}});
+  v.review_delegation={json,nonce:researchSHA(json)};
+  return v;
+}
+
+test('one decision signs two different purposes without sending the verified session',async()=>{
+  const preview=bundle(),{h}=researchHarness(preview);
+  h.window.VACVaultHandoff.onVerified(FULL);offerResearch(h,preview);await settleResearch(h);
+  assert.match(allText(h.byId.vacCanonicalResearch),/backend\/report.py/);
+  assert.equal(h.fetches.length,0);
+  h.byId.vacCanonicalResearchConfirm.listeners.click();await flush();await flush();await flush();
+  assert.equal(h.fetches.length,2);
+  assert.deepEqual(h.fetches[1].body.handoff,{audience:'athena:l0:critic-review',nonce:preview.review_delegation.nonce});
+  assert.equal(h.posted.find(x=>x.m.type==='vac-vault-handoff').m.review_assertion,JWT);
+  assert.ok(!JSON.stringify(h.posted).includes(FULL.session_token));
+});
+test('reject unbound or enlarged independent authority',async()=>{
+  const v=bundle();v.review_delegation.nonce='1'.repeat(64);
+  await researchRefusal(v,'vac_projection_digest_mismatch');
+  v.review_delegation.json=v.review_delegation.json.replace('"calls":1','"calls":2');
+  v.review_delegation.nonce=researchSHA(v.review_delegation.json);
+  await researchRefusal(v);
+});

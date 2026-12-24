@@ -147,7 +147,7 @@
     continuation.expires_at = expires / 1000;
   }
 
-  var assertion = null;
+  var assertion = null, reviewProof = null;
   var assertionExpMs = 0;
   var sessionToken = null;
   var subject = null;
@@ -1717,11 +1717,16 @@
         p.selection.surface !== 'lane' || p.selection.task_type !== 'challenge' || p.selection.domain !== 'general' ||
         p.selection.execution_authority !== false || p.selection.persisted !== false) return bad;
     var pm = i.primary_metric, req = pm && pm.ci_tests, metric = i.metric;
+    var focused = req && req.version === 2 && req.workflow_path === '.github/workflows/owner-focused.yml' &&
+      req.workflow_blob === 'bba1f6b160aa63863ceef28f118d837d018adcec' && sameList(req.required_jobs,['focused']) &&
+      sameList(req.test_files,['backend/tests/test_wa_format.py']) &&
+      sameList(i.changed_files.map(function(f){return f.path;}),['backend/tests/test_wa_format.py','backend/wa_format.py']) &&
+      exactKeys(metric,['head_sha','work_tree_sha','contract_sha256']);
     if (!pm || typeof pm !== 'object' || Array.isArray(pm) || !text(pm.condition) || Object.prototype.hasOwnProperty.call(pm, 'byte_exact') ||
         !exactKeys(req, ['version','method','verifier','repository','workflow_path','workflow_blob','test_files','required_jobs']) ||
-        req.version !== 1 || req.method !== 'AUTOMATED_TEST' || req.verifier !== 'github-actions-pytest-v1' ||
-        req.repository !== i.repo || req.workflow_path !== '.github/workflows/test.yml' || req.workflow_blob !== CODE_REVIEW_WORKFLOW ||
-        !sameList(req.required_jobs, CODE_REVIEW_JOBS) || !Array.isArray(req.test_files) || !req.test_files.length || req.test_files.length > 100 ||
+        (!focused && req.version !== 1) || req.method !== 'AUTOMATED_TEST' || req.verifier !== 'github-actions-pytest-v1' ||
+        req.repository !== i.repo || (!focused && (req.workflow_path !== '.github/workflows/test.yml' || req.workflow_blob !== CODE_REVIEW_WORKFLOW ||
+        !sameList(req.required_jobs, CODE_REVIEW_JOBS))) || !Array.isArray(req.test_files) || !req.test_files.length || req.test_files.length > 100 ||
         !req.test_files.every(testPath) || new Set(req.test_files).size !== req.test_files.length ||
         !sameList(req.test_files, req.test_files.slice().sort())) return bad;
     var sourceOnly = exactKeys(metric, ['head_sha','work_tree_sha','contract_sha256']);
@@ -2049,8 +2054,24 @@
     function id(v) { return Number.isSafeInteger(v) && v > 0; }
     function named(v) { return typeof v === 'string' && !!v && safeStrings(v); }
     function unique(v) { return Array.isArray(v) && v.length > 0 && v.every(named) && new Set(v).size === v.length; }
+    var bundled = Object.prototype.hasOwnProperty.call(preview,'review_delegation');
+    if (bundled) {
+      var pair = preview.review_delegation;
+      if (!exactKeys(pair,['json','nonce']) || !hex.test(pair.nonce)) return bad;
+      var consent = researchParseCanonical(pair.json).value, limits = consent.bounds;
+      if (!exactKeys(consent,['kind','research_nonce','packet_id','plan_hash','tenant_id','actor','intent','condition','bounds','accept_before']) ||
+          consent.kind !== 'north_star_independent_review_v1' || consent.research_nonce !== state ||
+          consent.packet_id !== p.binding.packet_id || consent.plan_hash !== p.binding.plan_hash ||
+          consent.tenant_id !== p.binding.tenant_id || !documentSameJSON(consent.actor,p.actor) ||
+          !named(consent.intent) || !named(consent.condition) || consent.accept_before !== p.terms.expiry ||
+          !exactKeys(limits,['version','files','providers','calls','usd','max_bytes','ttl_seconds','retries','release','scope_sha256']) ||
+          limits.version !== 1 || limits.calls !== 1 || limits.usd !== '1.00' || limits.max_bytes !== 262144 ||
+          limits.ttl_seconds !== 3600 || limits.retries !== 0 || limits.release !== false || !hex.test(limits.scope_sha256) ||
+          !sameList(limits.providers,['google','openai','xai']) || !unique(limits.files) || limits.files.length > 8 ||
+          !limits.files.every(function(f){return /^backend\/(?:[a-zA-Z0-9_-]+\/)*[a-zA-Z0-9_-]+\.py$/.test(f);})) return bad;
+    }
     if (!exactKeys(preview, ['version','purpose','proposal','proposal_json','proposal_sha256','contract',
-        'contract_json','audience','nonce','permit_issued','disclosure']) || preview.version !== 2 ||
+        'contract_json','audience','nonce','permit_issued','disclosure'].concat(bundled?['review_delegation']:[])) || preview.version !== 2 ||
         preview.purpose !== 'canonical-research' || preview.audience !== target.audience ||
         preview.nonce !== state || preview.permit_issued !== false || !hex.test(preview.proposal_sha256) ||
         !documentSameJSON(p, preview.proposal) || !documentSameJSON(c, preview.contract)) return bad;
@@ -2170,6 +2191,7 @@
       // orchestrate_jobs._request_hash uses Python's default spaced separators.
       [researchWriteNode(wrapped, true), c.request_sha256]
     ];
+    if (preview.review_delegation) checks.push([preview.review_delegation.json,preview.review_delegation.nonce]);
     p.base_request.canonical_research_input.sources.forEach(function (s) {
       checks.push([s.text, s.receipt.sha256]);
       // receipt.url is the collector's display URL; final_url_sha256 binds
@@ -2262,7 +2284,16 @@
     detail('Complete research input, source receipts and ring evidence', JSON.stringify(d.input, null, 2));
     detail('Exact consent proposal and execution contract', operation.proposal_json + '\n\n' + operation.contract_json);
     var confirm = document.createElement('button'); confirm.id = 'vacCanonicalResearchConfirm'; confirm.type = 'button';
-    confirm.textContent = 'Approve these research calls';
+    if (operation.review) {
+      var terms = researchParseCanonical(operation.review.json).value;
+      line('Independent verification for this packet within one hour of approval');
+      line(terms.intent); line(terms.condition);
+      line('One independent model selected by Athena from Google, OpenAI or xAI may receive the before and after source of these files, request, acceptance criteria, review instructions, identity and execution metadata, and test evidence. Up to 256 KiB.');
+      terms.bounds.files.forEach(function(f){line(f);});
+      line('Additional budget US$1.00. No provider hard cap, retries, merge or deployment. Future changes are not yet available to inspect.');
+      detail('Exact independent review authority', operation.review.json);
+    }
+    confirm.textContent = operation.review ? 'Approve research and one independent review' : 'Approve these research calls';
     confirm.style.cssText = 'min-height:44px;margin:12px 0;padding:12px 22px;background:#10B981;color:#07130f;border:0;border-radius:12px;font:700 16px system-ui;';
     confirm.addEventListener('click', function () {
       if (operationConfirmed || sending || acked || researchDeliveryAttempted) return;
@@ -2310,7 +2341,7 @@
       var late = matched ? researchPreviewFault(preview, pn.value, cn.value) : 'vac_projection_digest_mismatch';
       if (late) { operationRefused(late); return; }
       operation = {actor:pn.value.actor.email,expiry:pn.value.terms.expiry,proposal:pn.value,contract:cn.value,
-        proposal_json:preview.proposal_json,contract_json:preview.contract_json,disclosure:preview.disclosure};
+        proposal_json:preview.proposal_json,contract_json:preview.contract_json,disclosure:preview.disclosure,review:preview.review_delegation};
       operationJson = JSON.stringify(operation); renderResearchPreview();
     }, function () { if (generation === operationGeneration) operationRefused('vac_digest_unavailable'); });
   }
@@ -2560,7 +2591,7 @@
         button.style.background = acked ? '#5be6ca' : uncertain ? '#ffd082' : '#85cbff';
         button.style.cursor = acked || uncertain ? 'default' : 'wait';
         document.getElementById('vacResearchTimer').textContent = label;
-        feedback.textContent = acked ? 'Research only. Execution still needs your approval.' :
+        feedback.textContent = acked ? (operation && operation.review ? 'Research and independent review recorded. Execution still needs your approval.' : 'Research only. Execution still needs your approval.') :
           uncertain ? 'Receipt unconfirmed. Check the original request in Athena. Do not approve again.' : label;
         if (acked || uncertain) researchReturn();
         else if (button.scrollIntoView) button.scrollIntoView({block:'nearest'});
@@ -2575,18 +2606,21 @@
     return !!op && op !== window && !op.closed;
   }
 
-  function mint(generation) {
+  function mint(generation, extra) {
+    var recipient = extra ? TARGETS['document-review'] : target;
+    var nonce = extra ? operation.review.nonce : state;
+    if (!extra) reviewProof = null;
     return fetch(apiBase() + '/v1/vat/issue', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         human_identity: 'email:' + subject,
-        agent_id: target.agent,
-        resources: [target.resource],
-        actions: [target.action],
+        agent_id: recipient.agent,
+        resources: [recipient.resource],
+        actions: [recipient.action],
         expiry_seconds: LIFETIME_S,
         authorising_session_token: sessionToken,
-        handoff: { audience: target.audience, nonce: state }
+        handoff: { audience: recipient.audience, nonce: nonce }
       })
     }).then(function (r) {
       return r.json().catch(function () { return null; }).then(function (b) {
@@ -2595,9 +2629,13 @@
           throw new Error((d && (d.message || d.error)) || ('VAC answered ' + r.status));
         }
         if (reviewedHandoff && generation !== operationGeneration) throw new Error('Verification changed');
+        if (extra) { reviewProof = b.compact_jwt; return; }
         assertion = b.compact_jwt;
         var exp = b.claims && typeof b.claims.exp === 'number' ? b.claims.exp * 1000 : Date.now() + LIFETIME_S * 1000;
         assertionExpMs = exp;
+        if (canonicalResearch && operation.review) return mint(generation,true).catch(function(e){
+          assertion = null; reviewProof = null; throw e;
+        });
       });
     });
   }
@@ -2615,7 +2653,9 @@
       // After handing this one-use assertion to Athena, reconcile its existing
       // grant/job there. Missing ACK never starts a second mint or paid attempt.
       researchDeliveryAttempted = true;
-      try { window.opener.postMessage({ type: MSG, state: state, assertion: assertion }, target.origin); }
+      try { var result = { type: MSG, state: state, assertion: assertion };
+        if (operation.review) { if (!reviewProof) throw new Error('Missing review proof'); result.review_assertion = reviewProof; }
+        window.opener.postMessage(result, target.origin); }
       catch (_error) {
         show('warn', 'Research acceptance is unconfirmed. Return to Athena to check or continue the existing request. Do not repeat this approval to resolve an uncertain outcome.', false);
         return;
