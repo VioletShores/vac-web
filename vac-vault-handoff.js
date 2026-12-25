@@ -2055,6 +2055,15 @@
     var hours = seconds / 3600;
     return hours === 1 ? 'one hour' : hours + ' hours';
   }
+  // Compare canonical USD strings exactly, including sub-cent estimates.
+  function recoveryWithinLimit(total, limit) {
+    if (typeof total !== 'string' || !/^(?:0|[1-9][0-9]*)(?:\.[0-9]+)?$/.test(total) || !/[1-9]/.test(total)) return false;
+    var a = total.split('.'), b = limit.split('.');
+    if (a[0].length !== b[0].length) return a[0].length < b[0].length;
+    if (a[0] !== b[0]) return a[0] < b[0];
+    var x = a[1] || '', y = b[1] || '', width = Math.max(x.length, y.length);
+    return x.padEnd(width, '0') <= y.padEnd(width, '0');
+  }
   function researchPreviewFault(preview, p, c) {
     var bad = 'vac_preview_shape_invalid', hex = /^[a-f0-9]{64}$/;
     function id(v) { return Number.isSafeInteger(v) && v > 0; }
@@ -2062,6 +2071,7 @@
     function unique(v) { return Array.isArray(v) && v.length > 0 && v.every(named) && new Set(v).size === v.length; }
     var bundled = Object.prototype.hasOwnProperty.call(preview,'review_delegation');
     var lifecycle = Object.prototype.hasOwnProperty.call(preview,'lifecycle_delegation');
+    var recovery = Object.prototype.hasOwnProperty.call(p,'recovery');
     if (bundled) {
       var pair = preview.review_delegation;
       if (!exactKeys(pair,['json','nonce']) || !hex.test(pair.nonce)) return bad;
@@ -2104,7 +2114,7 @@
         preview.nonce !== state || preview.permit_issued !== false || !hex.test(preview.proposal_sha256) ||
         !documentSameJSON(p, preview.proposal) || !documentSameJSON(c, preview.contract)) return bad;
     if (!exactKeys(p, ['version','purpose','binding','research_account','item_id','base_request','policy',
-        'terms','actor','reviewers','selection','allocation_sha256']) || p.version !== 2 ||
+        'terms','actor','reviewers','selection','allocation_sha256'].concat(recovery ? ['recovery'] : [])) || p.version !== 2 ||
         p.purpose !== 'canonical-research' || !hex.test(p.allocation_sha256) || !id(p.item_id) ||
         !exactKeys(p.actor, ['person_id','email','credential_id']) || !named(p.actor.person_id) ||
         !named(p.actor.credential_id) || !exactKeys(p.research_account, ['person_id','stamp_digest']) ||
@@ -2194,11 +2204,24 @@
         c.automatic_retries !== false || c.synthesis_vendor_allowed !== false || c.provider_hard_cost_cap_enforced !== false ||
         typeof c.job_id !== 'string' || !/^orchestrate_research_[a-f0-9]{64}$/.test(c.job_id)) return bad;
     if (!exactKeys(d, ['input','system','prompt','reviewers','approved_total_usd','expiry','call_limit',
-        'automatic_retries','synthesis_vendor_allowed','provider_hard_cost_cap_enforced']) ||
+        'automatic_retries','synthesis_vendor_allowed','provider_hard_cost_cap_enforced'].concat(recovery ? ['recovery'] : [])) ||
         !documentSameJSON(d.input, input) || d.system !== base.system || d.prompt !== base.prompt ||
         !documentSameJSON(d.reviewers, p.reviewers) || d.approved_total_usd !== terms.approved_total_usd ||
-        d.expiry !== terms.expiry || d.call_limit !== p.reviewers.length || d.automatic_retries !== false ||
+        d.expiry !== terms.expiry || d.call_limit !== p.reviewers.length + (recovery ? 1 : 0) || d.automatic_retries !== false ||
         d.synthesis_vendor_allowed !== false || d.provider_hard_cost_cap_enforced !== false) return bad;
+    if (recovery) {
+      var reserve = p.recovery;
+      if (!bundled || !lifecycle || !exactKeys(reserve, ['version','controller','provider','replaces','model',
+          'max_tokens','allocation_sha256','triggers','call_limit','total_estimate_usd']) ||
+          !documentSameJSON(reserve, d.recovery) || reserve.version !== 1 || reserve.controller !== 'CoPS/PID' ||
+          !p.reviewers.some(function (r) { return r.provider === reserve.provider && r.model === reserve.replaces; }) ||
+          reserve.allocation_sha256 === p.allocation_sha256 || new Set(p.reviewers.map(function (r) { return r.model; })).size !== p.reviewers.length ||
+          !named(reserve.model) || !/^[A-Za-z0-9][A-Za-z0-9_.:/-]{0,127}$/.test(reserve.model) ||
+          p.reviewers.some(function (r) { return r.model === reserve.model; }) ||
+          !id(reserve.max_tokens) || typeof reserve.allocation_sha256 !== 'string' || !hex.test(reserve.allocation_sha256) ||
+          !sameList(reserve.triggers, ['identity_mismatch','output_truncated']) || reserve.call_limit !== 1 ||
+          !recoveryWithinLimit(reserve.total_estimate_usd, d.approved_total_usd)) return bad;
+    }
     return null;
   }
   function researchVerifyDigests(preview, pn, cn) {
@@ -2303,8 +2326,17 @@
     p.reviewers.forEach(function (r) {
       line(r.provider + ' · ' + r.model + ' · family ' + r.family + ': one paid call, up to ' + c.max_tokens_by_provider[r.provider] + ' output tokens.');
     });
+    if (p.recovery) {
+      var reserve = p.recovery;
+      line('Three primary research calls plus at most one replacement. Only if ' + reserve.replaces +
+        ' returns a mismatched model identity or a truncated response may CoPS/PID send the same inputs to ' +
+        reserve.model + ' at ' + reserve.provider + ' for one paid call, up to ' + reserve.max_tokens + ' output tokens.');
+      line('HOLD objections stay on record and cannot trigger replacement. Estimated total with replacement is US$' +
+        reserve.total_estimate_usd + ' within the same research limit.');
+    }
     line('Approved exposure: US$' + d.approved_total_usd + '. Providers do not enforce this as a hard spending cap.');
-    line('No automatic retry or extra synthesis call is authorised.');
+    line(p.recovery ? 'No automatic retry of the same model or extra synthesis call is authorised.' :
+      'No automatic retry or extra synthesis call is authorised.');
     line('The complete material below will be sent to each named provider. This page does not establish their data residency or retention policy.');
     detail('Full instructions and prompt sent to every provider', d.system + '\n\n' + d.prompt);
     d.input.sources.forEach(function (s) {
