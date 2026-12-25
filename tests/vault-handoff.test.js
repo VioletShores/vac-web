@@ -3927,3 +3927,75 @@ test('failed preparation and uncertain receipt give different retry guidance', a
     assert.doesNotMatch(status,fail ? /Do not approve again/ : /start again/);
   }
 });
+
+function ownerWindowPlan(ttl, change=()=>{}) {
+  const v=ownerPlan(), review=JSON.parse(v.review_delegation.json), life=JSON.parse(v.lifecycle_delegation.json);
+  review.kind='north_star_independent_review_v2';
+  life.kind='north_star_owner_lifecycle_v2';
+  for (const plan of [review,life]) Object.assign(plan.bounds,{version:2,ttl_seconds:ttl});
+  change(review,life);
+  function pair(plan) {
+    const json=researchFixtureJSON(plan);
+    return {json,nonce:researchSHA(json)};
+  }
+  v.review_delegation=pair(review);
+  life.review_nonce=v.review_delegation.nonce;
+  v.lifecycle_delegation=pair(life);
+  return v;
+}
+
+test('disclose and bind each owner window and keep both handoffs short', async () => {
+  for (const ttl of [3600,7200,10800,14400]) {
+    const v=ttl===3600 ? ownerPlan() : ownerWindowPlan(ttl), {h}=researchHarness(v);
+    h.window.VACVaultHandoff.onVerified(FULL); offerResearch(h,v); await settleResearch(h);
+    const copy=allText(h.byId.vacCanonicalResearch);
+    const duration=ttl===3600 ? 'one hour' : ttl/3600 + ' hours';
+    assert.ok(copy.includes('Independent verification for this packet within ' + duration + ' of approval'));
+    assert.ok(copy.includes('Conditional execution and private release · ' + duration));
+    if (ttl!==3600) assert.ok(!copy.includes('one hour'));
+    assert.equal(h.fetches.length,0);
+    const approve=h.byId.vacCanonicalResearchConfirm.listeners.click;
+    approve(); approve(); await flush(); await flush(); await flush(); await flush();
+    assert.equal(h.fetches.length,3);
+    const [research,review,life]=h.fetches.map(x=>x.body);
+    assert.equal(research.expiry_seconds,120);
+    assert.equal(review.expiry_seconds,120);
+    assert.equal(research.handoff.nonce,v.nonce);
+    assert.deepEqual(review.handoff,{audience:'athena:l0:critic-review',nonce:v.review_delegation.nonce});
+    assert.equal(life.owner_lifecycle_nonce,v.lifecycle_delegation.nonce);
+    assert.equal(life.expiry_seconds,ttl);
+    assert.deepEqual(life.constraints,{north_star:v.lifecycle_delegation.nonce,...(ttl===3600?{}:{window_version:2})});
+    assert.equal(life.context.release,'owner-only:plan:'+v.lifecycle_delegation.nonce);
+    assert.equal(life.max_depth,0);
+    assert.equal(life.authorising_session_token,FULL.session_token);
+    assert.deepEqual(life.actions,['execute','correct','merge','deploy_owner']);
+    const receipts=h.posted.filter(x=>x.m.type==='vac-vault-handoff');
+    assert.equal(receipts.length,1);
+    assert.equal(receipts[0].m.review_assertion,JWT);
+    assert.equal(receipts[0].m.lifecycle_assertion,JWT);
+    assert.ok(!JSON.stringify(h.posted).includes(FULL.session_token));
+  }
+});
+
+test('owner window v2 requires exactly matched review, lifecycle, scope and duration',async()=>{
+  for (const ttl of [3600,7199,7201,14401,'7200',null]) await researchRefusal(ownerWindowPlan(ttl));
+  for (const change of [
+    r=>r.kind='north_star_independent_review_v1', (_,l)=>l.kind='north_star_owner_lifecycle_v1',
+    r=>r.bounds.version=1, (_,l)=>l.bounds.version=1,
+    r=>r.bounds.ttl_seconds=10800, (_,l)=>l.bounds.ttl_seconds=14400,
+    r=>r.bounds.release=true, (_,l)=>l.bounds.target='public',
+    r=>r.bounds.extra=true, (_,l)=>l.bounds.extra=true,
+    r=>r.bounds.files.push('backend/extra.py'), (_,l)=>l.bounds.deployments++,
+    (r,l)=>{r.kind='north_star_independent_review_v1';l.kind='north_star_owner_lifecycle_v1';
+      r.bounds.version=l.bounds.version=1;}
+  ]) await researchRefusal(ownerWindowPlan(7200,change));
+  for (const key of ['review_delegation','lifecycle_delegation']) {
+    const v=ownerWindowPlan(7200); delete v[key]; await researchRefusal(v);
+  }
+  const mixed=ownerWindowPlan(7200);
+  mixed.lifecycle_delegation=ownerWindowPlan(10800).lifecycle_delegation;
+  await researchRefusal(mixed);
+  const edited=ownerWindowPlan(7200);
+  edited.lifecycle_delegation.nonce=ownerWindowPlan(14400).lifecycle_delegation.nonce;
+  await researchRefusal(edited,'vac_projection_digest_mismatch');
+});

@@ -2049,45 +2049,54 @@
       return researchWireValue(value[key], (depth || 0) + 1, ancestors.concat([value]));
     });
   }
+  // Protocol bounds only. Athena chooses the duration before this decision.
+  var OWNER_WINDOW_V2_SECONDS = [7200, 10800, 14400];
+  function ownerWindowText(seconds) {
+    var hours = seconds / 3600;
+    return hours === 1 ? 'one hour' : hours + ' hours';
+  }
   function researchPreviewFault(preview, p, c) {
     var bad = 'vac_preview_shape_invalid', hex = /^[a-f0-9]{64}$/;
     function id(v) { return Number.isSafeInteger(v) && v > 0; }
     function named(v) { return typeof v === 'string' && !!v && safeStrings(v); }
     function unique(v) { return Array.isArray(v) && v.length > 0 && v.every(named) && new Set(v).size === v.length; }
     var bundled = Object.prototype.hasOwnProperty.call(preview,'review_delegation');
+    var lifecycle = Object.prototype.hasOwnProperty.call(preview,'lifecycle_delegation');
     if (bundled) {
       var pair = preview.review_delegation;
       if (!exactKeys(pair,['json','nonce']) || !hex.test(pair.nonce)) return bad;
       var consent = researchParseCanonical(pair.json).value, limits = consent.bounds;
+      var extended = consent.kind === 'north_star_independent_review_v2';
       if (!exactKeys(consent,['kind','research_nonce','packet_id','plan_hash','tenant_id','actor','intent','condition','bounds','accept_before']) ||
-          consent.kind !== 'north_star_independent_review_v1' || consent.research_nonce !== state ||
+          (extended ? !lifecycle : consent.kind !== 'north_star_independent_review_v1') || consent.research_nonce !== state ||
           consent.packet_id !== p.binding.packet_id || consent.plan_hash !== p.binding.plan_hash ||
           consent.tenant_id !== p.binding.tenant_id || !documentSameJSON(consent.actor,p.actor) ||
           !named(consent.intent) || !named(consent.condition) || consent.accept_before !== p.terms.expiry ||
           !exactKeys(limits,['version','files','providers','calls','usd','max_bytes','ttl_seconds','retries','release','scope_sha256']) ||
-          limits.version !== 1 || limits.calls !== 1 || limits.usd !== '1.00' || limits.max_bytes !== 262144 ||
-          limits.ttl_seconds !== 3600 || limits.retries !== 0 || limits.release !== false || !hex.test(limits.scope_sha256) ||
+          limits.version !== (extended ? 2 : 1) || limits.calls !== 1 || limits.usd !== '1.00' || limits.max_bytes !== 262144 ||
+          (extended ? OWNER_WINDOW_V2_SECONDS.indexOf(limits.ttl_seconds) < 0 : limits.ttl_seconds !== 3600) ||
+          limits.retries !== 0 || limits.release !== false || !hex.test(limits.scope_sha256) ||
           !sameList(limits.providers,['google','openai','xai']) || !unique(limits.files) || limits.files.length > 8 ||
           !limits.files.every(function(f){return /^backend\/(?:[a-zA-Z0-9_-]+\/)*[a-zA-Z0-9_-]+\.py$/.test(f);})) return bad;
     }
-    var lifecycle = Object.prototype.hasOwnProperty.call(preview,'lifecycle_delegation');
     if (lifecycle) {
       var third = preview.lifecycle_delegation;
       if (!bundled || !exactKeys(third,['json','nonce']) || !hex.test(third.nonce)) return bad;
       var grant = researchParseCanonical(third.json).value, caps = grant.bounds;
       if (!exactKeys(grant,['kind','research_nonce','review_nonce','packet_id','plan_hash','tenant_id','actor','intent','condition','bounds','accept_before']) ||
-          grant.kind !== 'north_star_owner_lifecycle_v1' || grant.research_nonce !== state ||
+          grant.kind !== (extended ? 'north_star_owner_lifecycle_v2' : 'north_star_owner_lifecycle_v1') ||
+          grant.research_nonce !== state ||
           grant.review_nonce !== pair.nonce || grant.packet_id !== consent.packet_id ||
           grant.plan_hash !== consent.plan_hash || grant.tenant_id !== consent.tenant_id ||
           !documentSameJSON(grant.actor,consent.actor) || grant.intent !== consent.intent ||
           grant.condition !== consent.condition || grant.accept_before !== consent.accept_before ||
           !exactKeys(caps,['version','scope_sha256','repo','branch','files','attempts','corrections','seconds_per_attempt','turns_per_attempt','reviews','merges','base','deployments','target','ttl_seconds']) ||
-          caps.version !== 1 || !hex.test(caps.scope_sha256) || caps.repo !== 'VioletShores/athena' ||
+          caps.version !== limits.version || !hex.test(caps.scope_sha256) || caps.repo !== 'VioletShores/athena' ||
           !named(caps.branch) || !/^task-[a-zA-Z0-9_-]+$/.test(caps.branch) ||
           !sameList(caps.files,limits.files) || caps.attempts !== 1 || caps.corrections !== 1 ||
           !id(caps.seconds_per_attempt) || !id(caps.turns_per_attempt) ||
           caps.reviews !== 1 || caps.merges !== 1 || caps.base !== 'main' ||
-          caps.deployments !== 1 || caps.target !== 'private_owner' || caps.ttl_seconds !== 3600) return bad;
+          caps.deployments !== 1 || caps.target !== 'private_owner' || caps.ttl_seconds !== limits.ttl_seconds) return bad;
     }
     if (!exactKeys(preview, ['version','purpose','proposal','proposal_json','proposal_sha256','contract',
         'contract_json','audience','nonce','permit_issued','disclosure'].concat(bundled?['review_delegation']:[],lifecycle?['lifecycle_delegation']:[])) || preview.version !== 2 ||
@@ -2307,7 +2316,7 @@
     var confirm = document.createElement('button'); confirm.id = 'vacCanonicalResearchConfirm'; confirm.type = 'button';
     if (operation.review) {
       var terms = researchParseCanonical(operation.review.json).value;
-      line('Independent verification for this packet within one hour of approval');
+      line('Independent verification for this packet within ' + ownerWindowText(terms.bounds.ttl_seconds) + ' of approval');
       line(terms.intent); line(terms.condition);
       line('One independent model selected by Athena from Google, OpenAI or xAI may receive the before and after source of these files, request, acceptance criteria, review instructions, identity and execution metadata, and test evidence. Up to 256 KiB.');
       terms.bounds.files.forEach(function(f){line(f);});
@@ -2318,7 +2327,7 @@
     if (operation.lifecycle) {
       var plan = researchParseCanonical(operation.lifecycle.json).value;
       var limits = plan.bounds;
-      line('Conditional execution and private release · one hour');
+      line('Conditional execution and private release · ' + ownerWindowText(limits.ttl_seconds));
       line(limits.repo + ' · ' + limits.branch + ' → main');
       line('One worker attempt and at most one correction before independent review, for the listed files only. Each attempt has up to ' +
         limits.turns_per_attempt + ' turns and ' + limits.seconds_per_attempt + ' seconds. Existing spending limits apply.');
@@ -2647,6 +2656,7 @@
 
   function mint(generation, extra) {
     var lifecycle = extra === 'lifecycle';
+    var ownerBounds = lifecycle ? researchParseCanonical(operation.lifecycle.json).value.bounds : null;
     var recipient = extra ? TARGETS['document-review'] : target;
     var nonce = extra ? operation.review.nonce : state;
     if (!extra) { reviewProof = null; lifecycleProof = null; }
@@ -2656,9 +2666,10 @@
       body: JSON.stringify(lifecycle ? {
         human_identity: 'email:' + subject, authorising_session_token: sessionToken,
         agent_id:'athena-l0-owner-lifecycle', resources:['repo:VioletShores/athena'],
-        actions:['execute','correct','merge','deploy_owner'], max_depth:0, expiry_seconds:3600,
+        actions:['execute','correct','merge','deploy_owner'], max_depth:0, expiry_seconds:ownerBounds.ttl_seconds,
         sensitivity:'high', owner_lifecycle_nonce:operation.lifecycle.nonce,
-        constraints:{north_star:operation.lifecycle.nonce},
+        constraints:ownerBounds.version === 2 ?
+          {north_star:operation.lifecycle.nonce,window_version:2} : {north_star:operation.lifecycle.nonce},
         context:{release:'owner-only:plan:' + operation.lifecycle.nonce}
       } : {
         human_identity: 'email:' + subject,
