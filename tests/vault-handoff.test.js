@@ -3928,8 +3928,8 @@ test('failed preparation and uncertain receipt give different retry guidance', a
   }
 });
 
-function ownerWindowPlan(ttl, change=()=>{}) {
-  const v=ownerPlan(), review=JSON.parse(v.review_delegation.json), life=JSON.parse(v.lifecycle_delegation.json);
+function ownerWindowPlan(ttl, change=()=>{}, v=ownerPlan()) {
+  const review=JSON.parse(v.review_delegation.json), life=JSON.parse(v.lifecycle_delegation.json);
   review.kind='north_star_independent_review_v2';
   life.kind='north_star_owner_lifecycle_v2';
   for (const plan of [review,life]) Object.assign(plan.bounds,{version:2,ttl_seconds:ttl});
@@ -3943,6 +3943,61 @@ function ownerWindowPlan(ttl, change=()=>{}) {
   v.lifecycle_delegation=pair(life);
   return v;
 }
+
+function recoveryPlan(change=()=>{}) {
+  const v=ownerPlan(), reserve={version:1,controller:'CoPS/PID',provider:'google',
+    replaces:v.contract.models.google,model:'gemini-2.5-flash',max_tokens:9832,
+    allocation_sha256:'b'.repeat(64),triggers:['identity_mismatch','output_truncated'],
+    call_limit:1,total_estimate_usd:'0.83'};
+  change(reserve);
+  v.proposal.recovery=reserve;
+  v.disclosure.recovery={...reserve};
+  v.disclosure.call_limit=4;
+  bindResearchFixture(v);
+  return ownerWindowPlan(10800,(review,life)=>{review.research_nonce=life.research_nonce=v.nonce;},v);
+}
+
+test('owner recovery discloses one conditional same-provider replacement in the same decision',async()=>{
+  for(const change of [()=>{},r=>Object.assign(r,{provider:'openai',replaces:'gpt-5.5',model:'gpt-5.4',total_estimate_usd:'1.000'})]){
+    const v=recoveryPlan(change), {h}=researchHarness(v), r=v.proposal.recovery;
+    h.window.VACVaultHandoff.onVerified(FULL); offerResearch(h,v); await settleResearch(h);
+    const copy=allText(h.byId.vacCanonicalResearch);
+    assert.ok(h.byId.vacCanonicalResearchConfirm,JSON.stringify(h.posted));
+    assert.match(copy,/Three primary research calls plus at most one replacement/);
+    assert.ok(copy.includes(r.replaces+' returns a mismatched model identity or a truncated response'));
+    assert.ok(copy.includes('CoPS/PID send the same inputs to '+r.model+' at '+r.provider));
+    assert.ok(copy.includes('up to 9832 output tokens'));
+    assert.ok(copy.includes('US$'+r.total_estimate_usd+' within the same research limit'));
+    assert.match(copy,/HOLD objections stay on record and cannot trigger replacement/);
+    assert.match(copy,/No automatic retry/);
+    assert.equal(h.fetches.length,0);
+    const approve=h.byId.vacCanonicalResearchConfirm.listeners.click;
+    approve(); approve(); await flush(); await flush(); await flush(); await flush();
+    assert.equal(h.fetches.length,3);
+    assert.equal(h.fetches[0].body.handoff.nonce,v.nonce);
+    assert.equal(h.fetches[1].body.handoff.nonce,v.review_delegation.nonce);
+    assert.equal(h.fetches[2].body.owner_lifecycle_nonce,v.lifecycle_delegation.nonce);
+  }
+});
+
+test('owner recovery refuses wider authority, undisclosed changes, retries and altered proposal bytes',async()=>{
+  for(const bad of [{version:2},{controller:'manual'},{provider:'openai'},{provider:'other'},
+    {replaces:'changed'},{model:'gemini-2.5-pro'},{model:'grok-4'},{model:'bad model'},
+    {triggers:['identity_mismatch','HOLD']},{triggers:['output_truncated']},{max_tokens:0},{max_tokens:1.5},
+    {call_limit:2},{allocation_sha256:'F'.repeat(64)},{extra:true},
+    ...['0','-1','1.00000000000000001','2','0.1e1',0.1].map(total_estimate_usd=>({total_estimate_usd}))]){
+    await researchRefusal(recoveryPlan(r=>Object.assign(r,bad)));
+  }
+  for(const change of [v=>delete v.lifecycle_delegation,v=>delete v.review_delegation,
+    v=>delete v.disclosure.recovery,v=>v.disclosure.recovery.model='other',
+    v=>v.disclosure.call_limit=3,v=>v.disclosure.automatic_retries=true]){
+    const v=recoveryPlan(); change(v); await researchRefusal(v);
+  }
+  const v=recoveryPlan();
+  v.disclosure.recovery.model=v.proposal.recovery.model='changed';
+  v.proposal_json=researchFixtureJSON(v.proposal);
+  await researchRefusal(v,'vac_projection_digest_mismatch');
+});
 
 test('disclose and bind each owner window and keep both handoffs short', async () => {
   for (const ttl of [3600,7200,10800,14400]) {
