@@ -3999,6 +3999,99 @@ test('owner recovery refuses wider authority, undisclosed changes, retries and a
   await researchRefusal(v,'vac_projection_digest_mismatch');
 });
 
+function amendPlan(v, change=()=>{}) {
+  const grant=JSON.parse(v.lifecycle_delegation.json);
+  grant.amendment={
+    version:1,controller:'CoPS/PID',amendments:1,reassessments:1,
+    plan_hash:grant.plan_hash,scope_sha256:grant.bounds.scope_sha256,
+    research_nonce:v.nonce,review_nonce:v.review_delegation.nonce,
+    changes:['review_route','advisory_actions'],new_recipients:false,
+    extra_calls:0,extra_usd:'0',renew:false,transfer:false
+  };
+  change(grant.amendment,grant);
+  const json=researchFixtureJSON(grant);
+  v.lifecycle_delegation={json,nonce:researchSHA(json)};
+  return v;
+}
+
+test('North Star amendment is explicit in the initial decision and signed only by the lifecycle issuer',async()=>{
+  for (const v of [amendPlan(ownerWindowPlan(7200)),amendPlan(recoveryPlan()),amendPlan(ownerWindowPlan(14400))]) {
+    const {h}=researchHarness(v);
+    h.window.VACVaultHandoff.onVerified(FULL); offerResearch(h,v); await settleResearch(h);
+    assert.ok(h.byId.vacCanonicalResearchConfirm,JSON.stringify(h.posted));
+    const copy=allText(h.byId.vacCanonicalResearch);
+    assert.match(copy,/CoPS\/PID may amend the PLAN once and reassess it once/);
+    assert.match(copy,/no extra calls, spending or recipients/i);
+    assert.match(copy,/independent findings/i);
+    assert.match(copy,v.proposal.recovery ? /only the approved alternate/ : /no alternate reviewer/i);
+    assert.match(h.byId.vacCanonicalResearchConfirm.textContent,/one limited PLAN amendment/);
+    assert.equal(h.fetches.length,0);
+    const approve=h.byId.vacCanonicalResearchConfirm.listeners.click;
+    approve(); approve();
+    const until=Date.now()+2000;
+    while (Date.now()<until && !h.posted.some(x=>x.m.type==='vac-vault-handoff')) await flush();
+    assert.equal(h.fetches.length,3);
+    const [research,review,life]=h.fetches.map(x=>x.body);
+    const grant=JSON.parse(v.lifecycle_delegation.json);
+    assert.equal(research.constraints,undefined);
+    assert.equal(review.constraints,undefined);
+    assert.equal(life.expiry_seconds,grant.bounds.ttl_seconds);
+    assert.equal(life.max_depth,0);
+    assert.deepEqual(life.actions,['execute','correct','merge','deploy_owner']);
+    assert.deepEqual(life.constraints,{north_star:v.lifecycle_delegation.nonce,window_version:2,
+      owner_amendment_sha256:researchSHA(researchFixtureJSON(grant.amendment))});
+    assert.equal(h.posted.filter(x=>x.m.type==='vac-vault-handoff').length,1);
+  }
+});
+
+test('North Star amendment rejects unbound terms, widened scope, old grants and non-integer limits',async()=>{
+  await researchRefusal(amendPlan(ownerPlan()));
+  for(const altered of [{version:2},{controller:'manual'},{amendments:2},{reassessments:2},
+    {plan_hash:'0'.repeat(64)},{scope_sha256:'0'.repeat(64)},{research_nonce:'0'.repeat(64)},
+    {review_nonce:'0'.repeat(64)},{changes:['advisory_actions','review_route']},{changes:['execute']},
+    {new_recipients:true},{extra_calls:1},{extra_usd:0},{extra_usd:'1'},{renew:true},{transfer:true},
+    {approve:true},{reassessments:true}]) {
+    await researchRefusal(amendPlan(ownerWindowPlan(7200),a=>Object.assign(a,altered)));
+  }
+  for(const change of [a=>delete a.renew,(_,p)=>p.amendment=null,(_,p)=>p.amendment={}]) {
+    await researchRefusal(amendPlan(ownerWindowPlan(7200),change));
+  }
+  const floating=amendPlan(ownerWindowPlan(7200)).lifecycle_delegation;
+  floating.json=floating.json.replace('"amendments":1','"amendments":1.0');
+  floating.nonce=researchSHA(floating.json);
+  await researchRefusal({...ownerWindowPlan(7200),lifecycle_delegation:floating});
+  const changed=amendPlan(ownerWindowPlan(7200));
+  changed.lifecycle_delegation.nonce=ownerWindowPlan(7200).lifecycle_delegation.nonce;
+  await researchRefusal(changed,'vac_projection_digest_mismatch');
+});
+
+test('North Star amendment cannot silently fall back after a digest failure or a changed decision',async()=>{
+  for (const mode of ['error','empty','expired','closed','issuer_refused']) {
+    const v=amendPlan(ownerWindowPlan(7200));
+    let now=RESEARCH_NOW;
+    const {h}=researchHarness(v,{now:()=>now,authFetch:(_url,init)=>
+      JSON.parse(init.body).owner_lifecycle_nonce ? {ok:false,status:403,body:{}} :
+        {ok:true,status:200,body:{compact_jwt:JWT}}});
+    h.window.VACVaultHandoff.onVerified(FULL); offerResearch(h,v); await settleResearch(h);
+    let digests=0;
+    h.window.crypto={subtle:{digest:async (...args)=>{
+      digests++;
+      if(mode==='error') throw new Error('digest unavailable');
+      if(mode==='empty') return new ArrayBuffer(0);
+      if(mode==='expired') now=Date.parse(v.contract.expiry);
+      if(mode==='closed') h.op.closed=true;
+      return crypto.webcrypto.subtle.digest(...args);
+    }}};
+    h.byId.vacCanonicalResearchConfirm.listeners.click();
+    const until=Date.now()+2000;
+    while (Date.now()<until && !h.byId.vacResearchFeedback.textContent.includes('No decision')) await flush();
+    assert.equal(digests,1);
+    assert.equal(h.fetches.length,mode==='issuer_refused' ? 3 : 2);
+    assert.equal(h.posted.filter(x=>x.m.type==='vac-vault-handoff').length,0);
+    assert.match(h.byId.vacResearchFeedback.textContent,/No decision/);
+  }
+});
+
 test('disclose and bind each owner window and keep both handoffs short', async () => {
   for (const ttl of [3600,7200,10800,14400]) {
     const v=ttl===3600 ? ownerPlan() : ownerWindowPlan(ttl), {h}=researchHarness(v);

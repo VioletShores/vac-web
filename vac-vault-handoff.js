@@ -2055,6 +2055,18 @@
     var hours = seconds / 3600;
     return hours === 1 ? 'one hour' : hours + ' hours';
   }
+  // This subdocument contains only ASCII, integers and booleans. Check its
+  // exact canonical bytes, including integer tokens, against the paired proofs.
+  function ownerAmendmentMatches(node, grant, reviewNonce) {
+    var expected = {
+      version:1, controller:'CoPS/PID', amendments:1, reassessments:1,
+      plan_hash:grant.plan_hash, scope_sha256:grant.bounds.scope_sha256,
+      research_nonce:state, review_nonce:reviewNonce,
+      changes:['review_route','advisory_actions'], new_recipients:false,
+      extra_calls:0, extra_usd:'0', renew:false, transfer:false
+    };
+    return node.raw === JSON.stringify(expected, Object.keys(expected).sort());
+  }
   // Compare canonical USD strings exactly, including sub-cent estimates.
   function recoveryWithinLimit(total, limit) {
     if (typeof total !== 'string' || !/^(?:0|[1-9][0-9]*)(?:\.[0-9]+)?$/.test(total) || !/[1-9]/.test(total)) return false;
@@ -2092,8 +2104,10 @@
     if (lifecycle) {
       var third = preview.lifecycle_delegation;
       if (!bundled || !exactKeys(third,['json','nonce']) || !hex.test(third.nonce)) return bad;
-      var grant = researchParseCanonical(third.json).value, caps = grant.bounds;
-      if (!exactKeys(grant,['kind','research_nonce','review_nonce','packet_id','plan_hash','tenant_id','actor','intent','condition','bounds','accept_before']) ||
+      var lifecycleNode = researchParseCanonical(third.json);
+      var grant = lifecycleNode.value, caps = grant.bounds, amendment = lifecycleNode.members.amendment;
+      if (!exactKeys(grant,['kind','research_nonce','review_nonce','packet_id','plan_hash','tenant_id','actor','intent','condition','bounds','accept_before']
+            .concat(amendment ? ['amendment'] : [])) ||
           grant.kind !== (extended ? 'north_star_owner_lifecycle_v2' : 'north_star_owner_lifecycle_v1') ||
           grant.research_nonce !== state ||
           grant.review_nonce !== pair.nonce || grant.packet_id !== consent.packet_id ||
@@ -2106,7 +2120,8 @@
           !sameList(caps.files,limits.files) || caps.attempts !== 1 || caps.corrections !== 1 ||
           !id(caps.seconds_per_attempt) || !id(caps.turns_per_attempt) ||
           caps.reviews !== 1 || caps.merges !== 1 || caps.base !== 'main' ||
-          caps.deployments !== 1 || caps.target !== 'private_owner' || caps.ttl_seconds !== limits.ttl_seconds) return bad;
+          caps.deployments !== 1 || caps.target !== 'private_owner' || caps.ttl_seconds !== limits.ttl_seconds ||
+          (amendment && (!extended || !ownerAmendmentMatches(amendment, grant, pair.nonce)))) return bad;
     }
     if (!exactKeys(preview, ['version','purpose','proposal','proposal_json','proposal_sha256','contract',
         'contract_json','audience','nonce','permit_issued','disclosure'].concat(bundled?['review_delegation']:[],lifecycle?['lifecycle_delegation']:[])) || preview.version !== 2 ||
@@ -2359,6 +2374,13 @@
     if (operation.lifecycle) {
       var plan = researchParseCanonical(operation.lifecycle.json).value;
       var limits = plan.bounds;
+      if (plan.amendment) {
+        line('CoPS/PID may amend the PLAN once and reassess it once within the original North Star. The work, files and expiry stay the same.');
+        line('It may add advisory actions. ' + (p.recovery ?
+          'It may change the review route using only the approved alternate under the conditions above.' :
+          'No alternate reviewer is approved.'));
+        line('Independent findings remain on record. This allows no extra calls, spending or recipients. The authority cannot be renewed or transferred.');
+      }
       line('Conditional execution and private release · ' + ownerWindowText(limits.ttl_seconds));
       line(limits.repo + ' · ' + limits.branch + ' → main');
       line('One worker attempt and at most one correction before independent review, for the listed files only. Each attempt has up to ' +
@@ -2368,7 +2390,8 @@
       line('No wider rollout, additional review, future packet or standing access. If the scope changes or this authority expires, Athena must stop.');
       detail('Exact conditional authority', operation.lifecycle.json);
     }
-    confirm.textContent = operation.lifecycle ? 'Approve this packet through private delivery' : operation.review ? 'Approve research and one independent review' : 'Approve these research calls';
+    confirm.textContent = operation.lifecycle && plan.amendment ? 'Approve private delivery and one limited PLAN amendment' :
+      operation.lifecycle ? 'Approve this packet through private delivery' : operation.review ? 'Approve research and one independent review' : 'Approve these research calls';
     confirm.style.cssText = 'min-height:44px;margin:12px 0;padding:12px 22px;background:#10B981;color:#07130f;border:0;border-radius:12px;font:700 16px system-ui;';
     confirm.addEventListener('click', function () {
       if (operationConfirmed || sending || acked || researchDeliveryAttempted) return;
@@ -2687,8 +2710,29 @@
   }
 
   function mint(generation, extra) {
+    var grant = extra === 'lifecycle' ? researchParseCanonical(operation.lifecycle.json) : null;
+    var ownerBounds = grant ? grant.value.bounds : null;
+    if (grant && grant.members.amendment) {
+      // Hash only the validated subdocument that the owner just approved.
+      // No compatibility retry if the issuer cannot honour this exact scope.
+      return researchHash(grant.members.amendment.raw).then(function (digest) {
+        if (!/^[0-9a-f]{64}$/.test(digest) || generation !== operationGeneration ||
+            !operationConfirmed || !openerPresent() || liveOperationFault()) {
+          throw new Error('North Star decision changed');
+        }
+        return issueProof(generation, extra, ownerBounds, digest);
+      });
+    }
+    return issueProof(generation, extra, ownerBounds);
+  }
+  function issueProof(generation, extra, ownerBounds, amendmentDigest) {
     var lifecycle = extra === 'lifecycle';
-    var ownerBounds = lifecycle ? researchParseCanonical(operation.lifecycle.json).value.bounds : null;
+    var constraints;
+    if (lifecycle) {
+      constraints = {north_star:operation.lifecycle.nonce};
+      if (ownerBounds.version === 2) constraints.window_version = 2;
+      if (amendmentDigest) constraints.owner_amendment_sha256 = amendmentDigest;
+    }
     var recipient = extra ? TARGETS['document-review'] : target;
     var nonce = extra ? operation.review.nonce : state;
     if (!extra) { reviewProof = null; lifecycleProof = null; }
@@ -2700,8 +2744,7 @@
         agent_id:'athena-l0-owner-lifecycle', resources:['repo:VioletShores/athena'],
         actions:['execute','correct','merge','deploy_owner'], max_depth:0, expiry_seconds:ownerBounds.ttl_seconds,
         sensitivity:'high', owner_lifecycle_nonce:operation.lifecycle.nonce,
-        constraints:ownerBounds.version === 2 ?
-          {north_star:operation.lifecycle.nonce,window_version:2} : {north_star:operation.lifecycle.nonce},
+        constraints:constraints,
         context:{release:'owner-only:plan:' + operation.lifecycle.nonce}
       } : {
         human_identity: 'email:' + subject,
