@@ -4147,3 +4147,117 @@ test('owner window v2 requires exactly matched review, lifecycle, scope and dura
   edited.lifecycle_delegation.nonce=ownerWindowPlan(14400).lifecycle_delegation.nonce;
   await researchRefusal(edited,'vac_projection_digest_mismatch');
 });
+
+function correctedPlan(v=ownerWindowPlan(10800), change=()=>{}) {
+  const first=v.review_delegation, life=JSON.parse(v.lifecycle_delegation.json);
+  const recheck={...JSON.parse(first.json),kind:'north_star_corrected_review_v1',
+    first_review_nonce:first.nonce,condition_for_use:'independent_adverse_corrected_revision'};
+  life.bounds.reviews=2;
+  change(recheck,life);
+  const json=researchFixtureJSON(recheck);
+  v.recheck_delegation={json,nonce:researchSHA(json)};
+  life.recheck_nonce=v.recheck_delegation.nonce;
+  const plan=researchFixtureJSON(life);
+  v.lifecycle_delegation={json:plan,nonce:researchSHA(plan)};
+  return v;
+}
+
+async function submitCorrected(v,alter=()=>{}) {
+  let index=0,now=RESEARCH_NOW;
+  const {h}=researchHarness(v,{now:()=>now,authFetch:()=>{
+    const i=++index;
+    const r={ok:true,status:200,body:{jti:'grant-'+i,compact_jwt:'test.'+i+'.proof',claims:{exp:now/1000+120}}};
+    alter(r,i,h,()=>{now=Date.parse(v.contract.expiry);});
+    return r;
+  }});
+  h.window.VACVaultHandoff.onVerified(FULL);offerResearch(h,v);await settleResearch(h);
+  assert.ok(h.byId.vacCanonicalResearchConfirm,JSON.stringify(h.posted));
+  assert.equal(h.fetches.length,0);
+  const copy=allText(h.byId.vacCanonicalResearch),confirm=h.byId.vacCanonicalResearchConfirm;
+  const button=confirm.textContent;
+  confirm.listeners.click();confirm.listeners.click();
+  const until=Date.now()+2000;
+  while (Date.now()<until && !h.posted.some(x=>x.m.type==='vac-vault-handoff') &&
+         !h.byId.vacResearchFeedback.textContent.includes('No decision')) await flush();
+  return {h,copy,button,messages:h.posted.filter(x=>x.m.type==='vac-vault-handoff')};
+}
+
+test('conditional recheck signs four separate purposes once, only after the owner sees both costs and the trigger',async()=>{
+  assert.equal(fs.readFileSync(path.join(__dirname,'..','owner-corrected-review-v1.txt'),'utf8').trim(),
+    'athena-owner-corrected-review-v1');
+  for(const first of [ownerWindowPlan(7200),amendPlan(recoveryPlan()),ownerWindowPlan(14400)]){
+    const v=correctedPlan(first),{h,copy,button,messages}=await submitCorrected(v);
+    assert.match(copy,/one correction in total/i);
+    assert.match(copy,/independent review rejects/i);
+    assert.match(copy,/corrected revision/i);
+    assert.match(copy,/US\$2.00/);
+    assert.match(copy,/256 KiB/);
+    assert.match(copy,/no provider hard cap/i);
+    assert.doesNotMatch(copy,/No wider rollout, additional review/);
+    assert.match(button,/conditional recheck/i);
+    assert.ok(copy.includes(v.recheck_delegation.json));
+    const grant=JSON.parse(v.lifecycle_delegation.json);
+    if(grant.amendment)assert.match(button,/one limited PLAN amendment/);
+    assert.equal(h.fetches.length,4);
+    const [research,review,check,life]=h.fetches.map(x=>x.body);
+    assert.ok(h.fetches.every(x=>x.url.endsWith('/v1/vat/issue')&&x.body.authorising_session_token===FULL.session_token));
+    assert.equal(research.handoff.nonce,v.nonce);
+    assert.equal(review.handoff.nonce,v.review_delegation.nonce);
+    assert.deepEqual(check,{...review,handoff:{audience:'athena:l0:critic-review',nonce:v.recheck_delegation.nonce}});
+    assert.equal(check.expiry_seconds,120);
+    assert.equal(life.owner_lifecycle_nonce,v.lifecycle_delegation.nonce);
+    assert.equal(life.expiry_seconds,grant.bounds.ttl_seconds);
+    assert.deepEqual(life.actions,['execute','correct','merge','deploy_owner']);
+    assert.deepEqual(life.constraints,{north_star:life.owner_lifecycle_nonce,window_version:2,
+      ...(grant.amendment?{owner_amendment_sha256:researchSHA(researchFixtureJSON(grant.amendment))}:{})});
+    assert.equal(messages.length,1);
+    assert.equal(messages[0].o,VAULT);
+    assert.deepEqual({...messages[0].m},{type:'vac-vault-handoff',state:v.nonce,assertion:'test.1.proof',
+      review_assertion:'test.2.proof',recheck_assertion:'test.3.proof',lifecycle_assertion:'test.4.proof'});
+    assert.ok(!JSON.stringify(h.posted).includes(FULL.session_token));
+    h.byId.vacVaultHandoffResend.listeners.click();await flush();
+    assert.equal(h.fetches.length,4);
+  }
+});
+
+test('conditional recheck refuses missing, stray, downgraded or enlarged proofs before any mint',async()=>{
+  await researchRefusal(correctedPlan(ownerPlan()));
+  for(const change of [r=>r.kind='north_star_independent_review_v2',r=>r.condition_for_use='timeout',
+    r=>r.first_review_nonce='a'.repeat(64),r=>r.research_nonce='b'.repeat(64),r=>r.extra=true,
+    r=>r.plan_hash='f'.repeat(64),r=>r.packet_id++,r=>r.tenant_id='another',
+    r=>r.actor.email='other@example.invalid',r=>r.bounds.files.reverse(),r=>r.bounds.calls=2,
+    r=>r.bounds.usd='2.00',r=>r.bounds.providers.pop(),r=>r.bounds.ttl_seconds=7200,
+    r=>r.bounds.retries=1,r=>r.bounds.release=true,r=>r.bounds.max_bytes++,
+    (_,l)=>l.bounds.corrections=2,(_,l)=>l.bounds.reviews=1,(_,l)=>l.bounds.reviews=3]){
+    await researchRefusal(correctedPlan(ownerWindowPlan(10800),change));
+  }
+  for(const change of [v=>delete v.recheck_delegation,v=>delete v.review_delegation,
+    v=>delete v.lifecycle_delegation,v=>v.recheck_delegation.extra=true,
+    v=>v.recheck_delegation=v.review_delegation,v=>v.recheck_delegation.nonce=v.nonce,
+    v=>v.recheck_delegation.nonce='a'.repeat(64),v=>v.recheck_delegation=null]){
+    const v=correctedPlan();change(v);await researchRefusal(v);
+  }
+  const v=correctedPlan(),life=JSON.parse(v.lifecycle_delegation.json);
+  life.recheck_nonce='a'.repeat(64);
+  const json=researchFixtureJSON(life);
+  const tampered={...v,lifecycle_delegation:{json,nonce:researchSHA(json)},
+    recheck_delegation:{...v.recheck_delegation,nonce:life.recheck_nonce}};
+  await researchRefusal(tampered,'vac_projection_digest_mismatch');
+  const changed=v.lifecycle_delegation.json.replace('"reviews":2','"reviews":2.0');
+  await researchRefusal({...v,lifecycle_delegation:{json:changed,nonce:researchSHA(changed)}});
+});
+
+test('conditional recheck never sends a partial decision or reuses an issuer proof',async()=>{
+  for(const [stop,alter] of [
+    [2,r=>{r.ok=false;r.status=403;}],[3,r=>{r.ok=false;r.status=403;}],
+    [4,r=>{r.ok=false;r.status=403;}],[3,r=>{r.body.jti='grant-2';}],
+    [3,r=>{r.body.compact_jwt='test.2.proof';}],[4,r=>{delete r.body.jti;}],
+    [3,(r,h,expire)=>expire()],[3,(r,h)=>{h.op.closed=true;}]
+  ]) {
+    const {h,messages}=await submitCorrected(correctedPlan(),(r,i,h,expire)=>{if(i===stop)alter(r,h,expire);});
+    assert.equal(h.fetches.length,stop);
+    assert.equal(messages.length,0);
+    assert.match(h.byId.vacResearchFeedback.textContent,/No decision/);
+    assert.ok(!JSON.stringify(h.posted).includes('test.1.proof'));
+  }
+});

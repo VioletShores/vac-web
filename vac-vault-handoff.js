@@ -147,7 +147,8 @@
     continuation.expires_at = expires / 1000;
   }
 
-  var assertion = null, reviewProof = null, lifecycleProof = null;
+  var assertion = null, reviewProof = null, recheckProof = null, lifecycleProof = null;
+  var bundleIds = null;
   var assertionExpMs = 0;
   var sessionToken = null;
   var subject = null;
@@ -174,7 +175,7 @@
     operationJson = null;
     observationContextJson = null;
     observationRule = null;
-    assertion = null;
+    assertion = reviewProof = recheckProof = lifecycleProof = bundleIds = null;
     delivered = false;
     sessionToken = null;
     subject = null;
@@ -324,7 +325,7 @@
     observationContextJson = null;
     observationRule = null;
     operationConfirmed = false;
-    assertion = null;
+    assertion = reviewProof = recheckProof = lifecycleProof = bundleIds = null;
     delivered = false;
     var review = document.getElementById('vacServiceOperationReview');
     if (review) review.remove();
@@ -2076,6 +2077,20 @@
     var x = a[1] || '', y = b[1] || '', width = Math.max(x.length, y.length);
     return x.padEnd(width, '0') <= y.padEnd(width, '0');
   }
+  // The conditional authority is a second one-call disclosure of the corrected
+  // result. Its canonical bytes must match the original, with only these changes.
+  function correctedReviewMatches(first, pair, check, lifecycle, grant) {
+    if (!exactKeys(check,['json','nonce']) || typeof check.nonce !== 'string' ||
+        !/^[a-f0-9]{64}$/.test(check.nonce) || grant.recheck_nonce !== check.nonce ||
+        new Set([state,pair.nonce,check.nonce,lifecycle.nonce]).size !== 4 ||
+        researchJSONString(first.value) !== pair.json || researchJSONString(grant) !== lifecycle.json) return false;
+    var expected = Object.assign(Object.create(null),first.members,{
+      kind:researchNodeScalar('north_star_corrected_review_v1'),
+      first_review_nonce:researchNodeScalar(pair.nonce),
+      condition_for_use:researchNodeScalar('independent_adverse_corrected_revision')
+    });
+    return check.json === researchWriteNode(researchNodeObject(expected),false);
+  }
   function researchPreviewFault(preview, p, c) {
     var bad = 'vac_preview_shape_invalid', hex = /^[a-f0-9]{64}$/;
     function id(v) { return Number.isSafeInteger(v) && v > 0; }
@@ -2083,11 +2098,13 @@
     function unique(v) { return Array.isArray(v) && v.length > 0 && v.every(named) && new Set(v).size === v.length; }
     var bundled = Object.prototype.hasOwnProperty.call(preview,'review_delegation');
     var lifecycle = Object.prototype.hasOwnProperty.call(preview,'lifecycle_delegation');
+    var recheck = Object.prototype.hasOwnProperty.call(preview,'recheck_delegation');
+    if (recheck && (!lifecycle || !bundled)) return bad;
     var recovery = Object.prototype.hasOwnProperty.call(p,'recovery');
     if (bundled) {
       var pair = preview.review_delegation;
       if (!exactKeys(pair,['json','nonce']) || !hex.test(pair.nonce)) return bad;
-      var consent = researchParseCanonical(pair.json).value, limits = consent.bounds;
+      var first = researchParseCanonical(pair.json), consent = first.value, limits = consent.bounds;
       var extended = consent.kind === 'north_star_independent_review_v2';
       if (!exactKeys(consent,['kind','research_nonce','packet_id','plan_hash','tenant_id','actor','intent','condition','bounds','accept_before']) ||
           (extended ? !lifecycle : consent.kind !== 'north_star_independent_review_v1') || consent.research_nonce !== state ||
@@ -2107,7 +2124,8 @@
       var lifecycleNode = researchParseCanonical(third.json);
       var grant = lifecycleNode.value, caps = grant.bounds, amendment = lifecycleNode.members.amendment;
       if (!exactKeys(grant,['kind','research_nonce','review_nonce','packet_id','plan_hash','tenant_id','actor','intent','condition','bounds','accept_before']
-            .concat(amendment ? ['amendment'] : [])) ||
+            .concat(amendment ? ['amendment'] : [],recheck ? ['recheck_nonce'] : [])) ||
+          (recheck && (!extended || !correctedReviewMatches(first,pair,preview.recheck_delegation,third,grant))) ||
           grant.kind !== (extended ? 'north_star_owner_lifecycle_v2' : 'north_star_owner_lifecycle_v1') ||
           grant.research_nonce !== state ||
           grant.review_nonce !== pair.nonce || grant.packet_id !== consent.packet_id ||
@@ -2119,12 +2137,13 @@
           !named(caps.branch) || !/^task-[a-zA-Z0-9_-]+$/.test(caps.branch) ||
           !sameList(caps.files,limits.files) || caps.attempts !== 1 || caps.corrections !== 1 ||
           !id(caps.seconds_per_attempt) || !id(caps.turns_per_attempt) ||
-          caps.reviews !== 1 || caps.merges !== 1 || caps.base !== 'main' ||
+          caps.reviews !== (recheck ? 2 : 1) || caps.merges !== 1 || caps.base !== 'main' ||
           caps.deployments !== 1 || caps.target !== 'private_owner' || caps.ttl_seconds !== limits.ttl_seconds ||
           (amendment && (!extended || !ownerAmendmentMatches(amendment, grant, pair.nonce)))) return bad;
     }
     if (!exactKeys(preview, ['version','purpose','proposal','proposal_json','proposal_sha256','contract',
-        'contract_json','audience','nonce','permit_issued','disclosure'].concat(bundled?['review_delegation']:[],lifecycle?['lifecycle_delegation']:[])) || preview.version !== 2 ||
+        'contract_json','audience','nonce','permit_issued','disclosure']
+          .concat(bundled?['review_delegation']:[],lifecycle?['lifecycle_delegation']:[],recheck?['recheck_delegation']:[])) || preview.version !== 2 ||
         preview.purpose !== 'canonical-research' || preview.audience !== target.audience ||
         preview.nonce !== state || preview.permit_issued !== false || !hex.test(preview.proposal_sha256) ||
         !documentSameJSON(p, preview.proposal) || !documentSameJSON(c, preview.contract)) return bad;
@@ -2259,6 +2278,7 @@
     ];
     if (preview.lifecycle_delegation) checks.push([preview.lifecycle_delegation.json,preview.lifecycle_delegation.nonce]);
     if (preview.review_delegation) checks.push([preview.review_delegation.json,preview.review_delegation.nonce]);
+    if (preview.recheck_delegation) checks.push([preview.recheck_delegation.json,preview.recheck_delegation.nonce]);
     p.base_request.canonical_research_input.sources.forEach(function (s) {
       checks.push([s.text, s.receipt.sha256]);
       // receipt.url is the collector's display URL; final_url_sha256 binds
@@ -2367,7 +2387,11 @@
       line(terms.intent); line(terms.condition);
       line('One independent model selected by Athena from Google, OpenAI or xAI may receive the before and after source of these files, request, acceptance criteria, review instructions, identity and execution metadata, and test evidence. Up to 256 KiB.');
       terms.bounds.files.forEach(function(f){line(f);});
-      line(operation.lifecycle ? 'Additional review budget US$1.00. No provider hard cap or review retries. You cannot yet inspect the future change.' :
+      if (operation.recheck) {
+        line('If the independent review rejects the change, Athena may share the corrected revision for one more independent review under the same file, provider and 256 KiB limits.');
+        line('US$1.00 per review, up to US$2.00 in review budgets. No provider hard cap or retries. You cannot yet inspect the future changes.');
+        detail('Exact conditional recheck authority', operation.recheck.json);
+      } else line(operation.lifecycle ? 'Additional review budget US$1.00. No provider hard cap or review retries. You cannot yet inspect the future change.' :
         'Additional budget US$1.00. No provider hard cap, retries, merge or deployment. Future changes are not yet available to inspect.');
       detail('Exact independent review authority', operation.review.json);
     }
@@ -2383,15 +2407,22 @@
       }
       line('Conditional execution and private release · ' + ownerWindowText(limits.ttl_seconds));
       line(limits.repo + ' · ' + limits.branch + ' → main');
-      line('One worker attempt and at most one correction before independent review, for the listed files only. Each attempt has up to ' +
-        limits.turns_per_attempt + ' turns and ' + limits.seconds_per_attempt + ' seconds. Existing spending limits apply.');
-      line('A retry can restart the worker once only if the first attempt failed before review and published no change. Other stops still apply.');
+      line((operation.recheck ? 'One worker attempt and at most one correction in total' :
+        'One worker attempt and at most one correction before independent review') +
+        ', for the listed files only. Each attempt has up to ' + limits.turns_per_attempt + ' turns and ' +
+        limits.seconds_per_attempt + ' seconds. Existing spending limits apply.');
+      line(operation.recheck ?
+        'Athena may correct an unpublished failure before review or address an independent rejection. Using the correction before review leaves no further correction or recheck.' :
+        'A retry can restart the worker once only if the first attempt failed before review and published no change. Other stops still apply.');
       line('After independent approval and passing checks, Athena may issue one permit to merge exactly the verified revision and deploy that result once to the private owner service.');
-      line('No wider rollout, additional review, future packet or standing access. If the scope changes or this authority expires, Athena must stop.');
+      line(operation.recheck ?
+        'Only your reply can record your feedback. No further reviews, wider rollout, future packet or standing access. If the scope changes or this authority expires, Athena must stop.' :
+        'No wider rollout, additional review, future packet or standing access. If the scope changes or this authority expires, Athena must stop.');
       detail('Exact conditional authority', operation.lifecycle.json);
     }
     confirm.textContent = operation.lifecycle && plan.amendment ? 'Approve private delivery and one limited PLAN amendment' :
       operation.lifecycle ? 'Approve this packet through private delivery' : operation.review ? 'Approve research and one independent review' : 'Approve these research calls';
+    if (operation.recheck) confirm.textContent += ' with one conditional recheck';
     confirm.style.cssText = 'min-height:44px;margin:12px 0;padding:12px 22px;background:#10B981;color:#07130f;border:0;border-radius:12px;font:700 16px system-ui;';
     confirm.addEventListener('click', function () {
       if (operationConfirmed || sending || acked || researchDeliveryAttempted) return;
@@ -2441,7 +2472,8 @@
       var late = matched ? researchPreviewFault(preview, pn.value, cn.value) : 'vac_projection_digest_mismatch';
       if (late) { operationRefused(late); return; }
       operation = {actor:pn.value.actor.email,expiry:pn.value.terms.expiry,proposal:pn.value,contract:cn.value,
-        proposal_json:preview.proposal_json,contract_json:preview.contract_json,disclosure:preview.disclosure,review:preview.review_delegation,lifecycle:preview.lifecycle_delegation};
+        proposal_json:preview.proposal_json,contract_json:preview.contract_json,disclosure:preview.disclosure,
+        review:preview.review_delegation,recheck:preview.recheck_delegation,lifecycle:preview.lifecycle_delegation};
       operationJson = JSON.stringify(operation); renderResearchPreview();
     }, function () { if (generation === operationGeneration) operationRefused('vac_digest_unavailable'); });
   }
@@ -2734,8 +2766,11 @@
       if (amendmentDigest) constraints.owner_amendment_sha256 = amendmentDigest;
     }
     var recipient = extra ? TARGETS['document-review'] : target;
-    var nonce = extra ? operation.review.nonce : state;
-    if (!extra) { reviewProof = null; lifecycleProof = null; }
+    var nonce = extra === 'recheck' ? operation.recheck.nonce : extra ? operation.review.nonce : state;
+    if (!extra) {
+      reviewProof = recheckProof = lifecycleProof = null;
+      bundleIds = canonicalResearch && operation.recheck ? new Set() : null;
+    }
     return fetch(apiBase() + '/v1/vat/issue', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -2762,9 +2797,22 @@
           throw new Error((d && (d.message || d.error)) || ('VAC answered ' + r.status));
         }
         if (reviewedHandoff && generation !== operationGeneration) throw new Error('Verification changed');
+        // Only the relying party can verify the signed identity, scope and
+        // session. Never forward an incomplete or duplicate proof set.
+        if (bundleIds) {
+          if (!operationConfirmed || !openerPresent() || liveOperationFault() ||
+              typeof b.jti !== 'string' || !b.jti || bundleIds.has(b.jti) || !b.compact_jwt.trim() ||
+              [assertion,reviewProof,recheckProof].includes(b.compact_jwt) ||
+              (extra && Date.now() >= assertionExpMs)) throw new Error('North Star proof unavailable');
+          bundleIds.add(b.jti);
+        }
         if (lifecycle) { lifecycleProof = b.compact_jwt; return; }
         if (extra) {
-          reviewProof = b.compact_jwt;
+          if (extra === 'recheck') recheckProof = b.compact_jwt;
+          else {
+            reviewProof = b.compact_jwt;
+            if (operation.recheck) return mint(generation,'recheck');
+          }
           if (operation.lifecycle) return mint(generation,'lifecycle');
           return;
         }
@@ -2772,7 +2820,8 @@
         var exp = b.claims && typeof b.claims.exp === 'number' ? b.claims.exp * 1000 : Date.now() + LIFETIME_S * 1000;
         assertionExpMs = exp;
         if (canonicalResearch && operation.review) return mint(generation,true).catch(function(e){
-          assertion = null; reviewProof = null; lifecycleProof = null; throw e;
+          if (generation === operationGeneration) assertion = reviewProof = recheckProof = lifecycleProof = bundleIds = null;
+          throw e;
         });
       });
     });
@@ -2794,6 +2843,10 @@
       try { var result = { type: MSG, state: state, assertion: assertion };
         if (operation.lifecycle) { if (!lifecycleProof) throw new Error('Missing lifecycle proof'); result.lifecycle_assertion = lifecycleProof; }
         if (operation.review) { if (!reviewProof) throw new Error('Missing review proof'); result.review_assertion = reviewProof; }
+        if (operation.recheck) {
+          if (!recheckProof || !bundleIds || bundleIds.size !== 4) throw new Error('Missing corrected review proof');
+          result.recheck_assertion = recheckProof;
+        }
         window.opener.postMessage(result, target.origin); }
       catch (_error) {
         show('warn', 'Research acceptance is unconfirmed. Return to Athena to check or continue the existing request. Do not repeat this approval to resolve an uncertain outcome.', false);
