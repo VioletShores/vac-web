@@ -162,13 +162,54 @@
   var operationConfirmed = false;
   var replacementDeliveryAttempted = false;
   var researchDeliveryAttempted = false;
-  // A preview can expire during biometrics, before the first disclosure.
-  // This tab is bound to one nonce for its lifetime. Never accept a new one.
+  // A slow camera check may outlive the unsigned proposal. In the opt-in
+  // flow the original nonce pairs the popup and opener. Pin exactly one
+  // disclosure, either the original or a fresh one before any data arrives.
   var researchPreviewExpired = false;
+  var renewal = canonicalResearch && q.get('renew') === 'verified-v1' ? 'initial' : 'closed';
+  var renewalTimer;
+  function closeRenewal() {
+    clearTimeout(renewalTimer);
+    renewal = 'closed';
+  }
+  function finishExpiredResearch() {
+    closeRenewal();
+    operationGeneration++; operation = null; operationJson = null; assertion = null; sessionToken = null;
+    researchExpired();
+  }
+  function waitForFreshResearch(stage, waitMs) {
+    clearTimeout(renewalTimer);
+    renewal = stage;
+    renewalTimer = setTimeout(function () {
+      if (renewal === stage && researchPreviewExpired) finishExpiredResearch();
+    }, waitMs);
+    show('info', 'Identity verified. Waiting for Athena to update the unsigned preview. Nothing has been approved.', false);
+    researchReturn();
+  }
+  // Only the exact original opener can renew, after a full verification
+  // and an expiry notice. Never transfer approval, a prior disclosure,
+  // or a session between tabs. The issuer still enforces biometric age.
+  function refreshResearch(m) {
+    if (!researchPreviewExpired || !sessionToken || !subject || !openerPresent() ||
+        operation || operationConfirmed || sending || delivered || acked || researchDeliveryAttempted) return;
+    if (m.type === 'vac-research-renewing' && renewal === 'offered') {
+      waitForFreshResearch('waiting', LIFETIME_S * 1000);
+    } else if (m.type === 'vac-research-renewed' && renewal === 'waiting' &&
+               typeof m.nonce === 'string' && /^[a-f0-9]{64}$/.test(m.nonce) && m.nonce !== state) {
+      closeRenewal();
+      state = m.nonce;
+      researchPreviewExpired = false;
+      show('info', 'Identity verified. Check the updated disclosure before deciding. Nothing has been approved.', false);
+      requestOperation();
+    }
+  }
 
   function serviceSessionChanged() {
     if (!reviewedHandoff) return;
-    if (canonicalResearch) removeResearchReturn();
+    if (canonicalResearch) {
+      if (renewal !== 'initial') closeRenewal();
+      removeResearchReturn();
+    }
     operationGeneration++;
     operationConfirmed = false;
     operation = null;
@@ -2458,6 +2499,7 @@
   function receiveResearchPreview(message) {
     if (!canonicalResearch || researchPreviewExpired || !sessionToken || !subject || operation || operationConfirmed || sending || acked || researchDeliveryAttempted ||
         message.type !== 'vac-canonical-research-preview' || message.state !== state) return;
+    closeRenewal(); // even a malformed or in-flight disclosure seals the pairing
     var preview, pn, cn, fault;
     try {
       if (!researchWireValue(message.preview)) throw new Error('non-JSON wire value');
@@ -2531,6 +2573,7 @@
     }
     back.addEventListener('click', function () {
       if (back.disabled || document.getElementById(prefix) !== back) return;
+      if (canonicalResearch) closeRenewal();
       focusRequest();
       if (!openerPresent()) { fallback(); return; }
       if (returnReady) return;
@@ -2945,13 +2988,17 @@
         if (!sessionToken || !subject) return;
         receiveResearchPreview(m); return;
       }
-      if (canonicalResearch && m.type === 'vac-research-expired' && m.state === state && !acked) {
-        researchPreviewExpired = true;
-        // Do not interrupt a camera check. Report expiry on the verified page,
-        // even if the opener has since discarded the expired preview.
-        if (!sessionToken || !subject) return;
-        operationGeneration++; operation = null; operationJson = null; assertion = null; sessionToken = null;
-        researchExpired(); return;
+      if (canonicalResearch && m.state === state && !acked) {
+        if (m.type === 'vac-research-expired') {
+          researchPreviewExpired = true;
+          if (!sessionToken || !subject) return; // camera still active
+          if (renewal === 'offered') waitForFreshResearch('offered', ACK_WAIT_MS);
+          else finishExpiredResearch();
+          return;
+        }
+        if (m.type === 'vac-research-renewing' || m.type === 'vac-research-renewed') {
+          refreshResearch(m); return;
+        }
       }
       if (m.type !== ACK || m.state !== state) return;
       if (documentReview && m.status !== 'review_accepted') return;
@@ -3049,9 +3096,16 @@
       sessionToken = token;
       subject = emailKey;
       if (reviewedHandoff) {
+        if (canonicalResearch && renewal === 'initial' && openerPresent()) {
+          renewal = 'offered';
+          window.opener.postMessage({type:'vac-research-verified', state:state}, target.origin);
+        }
         if (canonicalResearch && researchPreviewExpired) {
-          sessionToken = null;
-          researchExpired(); return;
+          if (renewal === 'offered') {
+            waitForFreshResearch('offered', ACK_WAIT_MS);
+            requestOperation();
+          } else finishExpiredResearch();
+          return;
         }
         show('info', canonicalResearch ?
           'Identity verified. Waiting for your research preview. If it doesn’t appear, return to Athena and choose “Prepare research preview” on the same request. No calls have been authorised.' : documentReview ?
