@@ -4261,3 +4261,78 @@ test('conditional recheck never sends a partial decision or reuses an issuer pro
     assert.ok(!JSON.stringify(h.posted).includes('test.1.proof'));
   }
 });
+
+function delayedResearch() {
+  const fresh = researchFixture(), initial = 'b'.repeat(64);
+  const h = load('?handoff=canonical-research&state=' + initial + '&renew=verified-v1', {now:()=>RESEARCH_NOW});
+  reviewResultStep(h);
+  const signal = (type, opts = {}) => h.listeners.message.forEach(fn => fn({
+    source:h.op, origin:VAULT, data:{type:'vac-research-' + type, state:initial, ...opts},
+  }));
+  return {h, initial, fresh, signal};
+}
+
+for (const clock of ['before verification', 'throttled opener']) {
+  test('first disclosure is refreshed once after slow verification · ' + clock, async () => {
+    const {h,initial,fresh,signal} = delayedResearch();
+    if (clock === 'before verification') signal('expired');
+    h.window.VACVaultHandoff.onVerified(FULL);
+    assert.equal(h.posted[0].m.type, 'vac-research-verified');
+    assert.equal(h.posted[0].m.state,initial);
+    assert.equal(h.posted[0].o,VAULT);
+    assert.equal(Object.keys(h.posted[0].m).length,2);
+    if (clock !== 'before verification') signal('expired');
+    signal('renewed',{nonce:fresh.nonce}); // unsolicited
+    offerResearch(h,fresh); await flush();
+    assert.ok(!h.byId.vacCanonicalResearchConfirm);
+    signal('renewing');
+    for (const nonce of [initial,'short',null]) signal('renewed',{nonce});
+    const wrong = {type:'vac-research-renewed',state:initial,nonce:fresh.nonce};
+    h.listeners.message.forEach(fn => {
+      fn({origin:'https://other.invalid',source:h.op,data:wrong});
+      fn({origin:VAULT,source:{},data:wrong});
+      fn({origin:VAULT,source:h.op,data:{...wrong,state:'d'.repeat(64)}});
+    });
+    assert.ok(!h.posted.some(x=>x.m.state===fresh.nonce));
+    signal('renewed',{nonce:fresh.nonce});
+    signal('renewed',{nonce:fresh.nonce});
+    signal('expired');
+    assert.equal(h.posted.filter(x=>x.m.state===fresh.nonce && x.m.type==='vac-canonical-research-request').length,1);
+    offerResearch(h,{...fresh,nonce:initial});await flush();
+    assert.ok(!h.byId.vacCanonicalResearchConfirm);
+    offerResearch(h,fresh);await settleResearch(h);
+    assert.ok(h.byId.vacCanonicalResearchConfirm);
+    assert.equal(h.fetches.length,0);
+    assert.ok(!JSON.stringify(h.posted).includes(FULL.session_token));
+    h.byId.vacCanonicalResearchConfirm.listeners.click();await flush();await flush();
+    assert.equal(h.fetches.length,1);
+    assert.equal(h.fetches[0].body.handoff.nonce,fresh.nonce);
+  });
+}
+
+test('renewal stops at disclosure, cancellation, stale results, or loss of full identity', async () => {
+  for (const stop of ['disclosed','failed','timeout','identity','return','invalid']) {
+    const {h,initial,signal,fresh} = delayedResearch();
+    if (stop==='disclosed') {
+      const v = researchFixture(), n = 'a'.repeat(64);
+      const shown = load('?handoff=canonical-research&state='+v.nonce+'&renew=verified-v1',{now:()=>RESEARCH_NOW});
+      shown.window.VACVaultHandoff.onVerified(FULL);
+      offerResearch(shown,v);
+      for(const type of ['expired','renewing','renewed'])shown.listeners.message.forEach(fn=>fn({origin:VAULT,source:shown.op,data:{state:v.nonce,type:'vac-research-'+type,nonce:n}}));
+      await flush();
+      assert.ok(!shown.posted.some(x=>x.m.state===n));assert.ok(!shown.byId.vacCanonicalResearchConfirm);
+      continue;
+    }
+    signal('expired');
+    h.window.VACVaultHandoff.onVerified(stop==='invalid'?{...FULL,authenticated:false}:FULL);
+    signal('renewing');
+    if(stop==='return') h.byId.vacResearchReturn.listeners.click();
+    if(stop==='identity') h.window.VACVaultHandoff.onVerified({...FULL,session:{...FULL.session,email:'other@example.invalid'}});
+    if(stop==='failed') signal('expired');
+    if(stop==='timeout') for (const t of [...h.timers]) t.f();
+    signal('renewed',{nonce:fresh.nonce});offerResearch(h,fresh);await flush();
+    assert.ok(!h.posted.some(x=>x.m.state===fresh.nonce),stop);
+    assert.ok(!h.byId.vacCanonicalResearchConfirm,stop);
+    assert.equal(h.fetches.length,0);
+  }
+});
